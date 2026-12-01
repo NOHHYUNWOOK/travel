@@ -323,6 +323,17 @@ async function syncPush(reason) {
   if (SYNC.pushing) { SYNC.needPush = true; return; }
   SYNC.pushing = true; SYNC.state = 'busy'; paintSyncDot();
   try {
+    /* 이 기기에 R2 설정이 없어도, 저장소에 있는 설정을 지우지 않도록 한 번 읽어 함께 실어 보냅니다 */
+    if (!ST.r2) {
+      try {
+        const rr = await fetch(syncUrl() + '/' + DATA_FILE, { headers: Object.assign(apiHeaders(), { 'Accept': 'application/vnd.github.raw+json' }), cache: 'no-store' });
+        if (rr.ok) {
+          const rd = JSON.parse(await rr.text());
+          const r = rd && rd.r2;
+          if (r && r.url && (Number(r.updatedAt) || 0) > 0) ST.r2 = { url: String(r.url).replace(/\/+$/, ''), token: String(r.token || ''), updatedAt: Number(r.updatedAt) };
+        }
+      } catch (e) { }
+    }
     const body = {
       message: '여행 자료 ' + new Date().toLocaleString('ko-KR'),
       content: b64encode(JSON.stringify(exportObj(), null, 1)),
