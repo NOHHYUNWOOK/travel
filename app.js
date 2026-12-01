@@ -133,7 +133,8 @@ function applyState(o) {
 function exportObj() {
   const o = { v: 1, app: 'travel', updatedAt: ST.updatedAt, years: ST.years, kinds: ST.kinds, parks: ST.parks, trips: ST.trips };
   const r2 = ST.r2 || (GAL.url ? { url: GAL.url, token: GAL.token, updatedAt: 0 } : null);
-  if (r2 && r2.url) o.r2 = { url: String(r2.url).replace(/\/+$/, ''), token: String(r2.token || ''), updatedAt: Number(r2.updatedAt) || 0 };
+  /* updatedAt 이 있는(=저장·연결 테스트로 확인된) 설정만 실어 보냅니다 — 오타 난 채로 실패한 값이 다른 기기로 번지지 않게 */
+  if (r2 && r2.url && (Number(r2.updatedAt) || 0) > 0) o.r2 = { url: String(r2.url).replace(/\/+$/, ''), token: String(r2.token || ''), updatedAt: Number(r2.updatedAt) || 0 };
   return o;
 }
 
@@ -322,7 +323,6 @@ async function syncPush(reason) {
   if (SYNC.pushing) { SYNC.needPush = true; return; }
   SYNC.pushing = true; SYNC.state = 'busy'; paintSyncDot();
   try {
-    if (!ST.r2 && GAL.url) ST.r2 = { url: GAL.url, token: GAL.token, updatedAt: Date.now() };
     const body = {
       message: '여행 자료 ' + new Date().toLocaleString('ko-KR'),
       content: b64encode(JSON.stringify(exportObj(), null, 1)),
