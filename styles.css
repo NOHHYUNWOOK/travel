@@ -135,7 +135,8 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
   border-bottom:1px solid var(--line);
 }
 .toolbar .grow{ flex:1; min-width:0; }
-.toolbar .lbl{ font-size:13px; color:var(--muted); font-weight:600; }
+.toolbar .lbl{ font-size:13px; color:var(--muted); font-weight:600; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.toolbar .btn{ flex:0 0 auto; }
 .toolbar .stat{ font-size:13px; font-weight:800; color:var(--ink2); font-variant-numeric:tabular-nums; }
 
 /* progress */
@@ -181,6 +182,7 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .grid .datecell .dw{ display:block; font-size:11.5px; color:var(--muted); font-weight:700; }
 .grid .slotcell{ text-align:center; color:var(--ink2); font-weight:700; font-size:12.5px; background:#fcfdff; white-space:nowrap; }
 .grid .tcell{ font-weight:700; word-break:keep-all; }
+.grid .tsub{ display:block; font-size:11.5px; color:#93a3b8; font-weight:600; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .grid tbody tr:hover td{ background:#fbfdff; }
 .grid .rowacts{ display:flex; gap:3px; justify-content:flex-end; opacity:0; transition:opacity .15s; }
 .grid tr:hover .rowacts{ opacity:1; }
@@ -204,8 +206,8 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 /* packing chips */
 .pchips{ display:flex; flex-wrap:wrap; gap:4px; }
 .pchip{
-  font-size:12px; padding:2px 7px; border-radius:6px; background:#f2f5fa; color:#4a5a70;
-  border:1px solid #e5ebf3; font-weight:700; line-height:1.5;
+  font-size:12px; padding:2px 7px; border-radius:6px; background:#f6f9fd; color:#43536a;
+  border:1px solid #dde6f1; font-weight:700; line-height:1.5;
 }
 .pchip.done{
   background-image:linear-gradient(transparent 52%, var(--hl) 52%, var(--hl) 92%, transparent 92%);
@@ -227,9 +229,10 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .money .w{ font-size:11px; color:#9aa8bb; font-weight:700; margin-right:2px; }
 .minput{ display:flex; align-items:center; gap:4px; justify-content:flex-end; }
 .minput input{
-  width:100%; max-width:118px; text-align:right; border:1px solid transparent; background:transparent;
+  width:100%; max-width:152px; text-align:right; border:1px solid transparent; background:transparent;
   border-radius:8px; padding:5px 6px; font-size:13.5px; font-weight:700; font-variant-numeric:tabular-nums;
 }
+.minput input.hasf{ font-size:12px; letter-spacing:-0.02em; }
 .minput input:hover{ border-color:#e8eef7; background:#fbfdff; }
 .minput input:focus{ outline:none; border-color:var(--accent); background:#fff; box-shadow:0 0 0 3px rgba(14,165,233,.12); }
 .minput .eq{
@@ -393,6 +396,7 @@ textarea.txt{ resize:vertical; min-height:64px; line-height:1.5; }
 .chipadd input:focus{ outline:none; border-color:var(--accent); background:#fff; }
 
 /* toast */
+body.has-modal #toasts{ bottom:calc(104px + var(--safe-b)); }
 #toasts{ position:fixed; left:50%; transform:translateX(-50%); bottom:calc(18px + var(--safe-b)); z-index:200; display:flex; flex-direction:column; gap:8px; align-items:center; pointer-events:none; width:calc(100% - 24px); max-width:440px; }
 .toast{
   background:rgba(15,23,42,.93); color:#fff; padding:10px 14px; border-radius:12px; font-size:13.5px; font-weight:600;

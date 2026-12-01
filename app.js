@@ -207,9 +207,9 @@ function toast(msg, opt) {
   setTimeout(close, (opt && opt.ms) || 3200);
   return el;
 }
-function openLayer(html) { const L = $('#layer'); L.innerHTML = html; document.body.style.overflow = 'hidden'; }
+function openLayer(html) { const L = $('#layer'); L.innerHTML = html; document.body.style.overflow = 'hidden'; document.body.classList.add('has-modal'); }
 function closeLayer() { /* 모달은 자기 것만 닫는다 */ }
-function closeModal() { $('#layer').innerHTML = ''; document.body.style.overflow = ''; }
+function closeModal() { $('#layer').innerHTML = ''; document.body.style.overflow = ''; document.body.classList.remove('has-modal'); }
 
 /* ---------------- sync (GitHub) ---------------- */
 function b64encode(str) {
@@ -409,8 +409,8 @@ function renderTripView() {
 function grid(t, variant) { return UI.mobile ? mobileSchedule(t, variant) : tableHtml(t, variant); }
 function tabContent(t) {
   switch (UI.tab) {
-    case 'memo': return toolbarText(t, '메모를 적으면 같은 표의 메모 칸에 저장됩니다.') + '<div class="tabbody">' + grid(t, 'memo') + '</div>';
-    case 'park': return toolbarText(t, '주차를 누르면 네이버지도·카카오맵에서 그 장소를 바로 찾을 수 있습니다.') + '<div class="tabbody">' + grid(t, 'park') + '</div>';
+    case 'memo': return toolbarText(t, '메모 · 바로 입력해서 저장') + '<div class="tabbody">' + grid(t, 'memo') + '</div>';
+    case 'park': return toolbarText(t, '주차를 누르면 지도에서 찾습니다') + '<div class="tabbody">' + grid(t, 'park') + '</div>';
     case 'packing': return packingTab(t);
     case 'settle': return settleTab(t);
     case 'gallery': return galleryTab(t);
@@ -446,7 +446,7 @@ function moneyInput(it, f, ph) {
   const raw = it[f] == null ? '' : String(it[f]);
   const v = moneyVal(raw);
   const isF = raw.charAt(0) === '=';
-  return '<div class="minput"><input data-money="' + it.id + '" data-f="' + f + '" value="' + esc(raw) + '" inputmode="decimal" placeholder="' + ph + '" aria-label="' + ph + '">' +
+  return '<div class="minput"><input data-money="' + it.id + '" data-f="' + f + '" value="' + esc(raw) + '" inputmode="decimal" placeholder="' + ph + '" aria-label="' + ph + '"' + (isF ? ' class="hasf"' : '') + '>' +
     '<button class="eq" data-act="money:eq" data-id="' + it.id + '" data-f="' + f + '" title="=금액+ 수식">=</button></div>' +
     (isF && v != null ? '<div class="fexpr">' + fmtWon(v) + '</div>' : '');
 }
@@ -490,7 +490,9 @@ function tableHtml(t, variantIn) {
         return;
       }
       const it = r.item;
-      h += '<td class="c-kind">' + badge(it.kind) + '</td><td class="tcell">' + esc(it.title) + '</td>';
+      const preview = (variant === 'schedule') && (it.memo || it.park)
+        ? '<span class="tsub">' + [(it.park ? '🅿️ ' + esc(it.park) : ''), esc(it.memo)].filter(Boolean).join(' · ') + '</span>' : '';
+      h += '<td class="c-kind">' + badge(it.kind) + '</td><td class="tcell">' + esc(it.title) + preview + '</td>';
       if (variant === 'memo') h += '<td><textarea class="cell-input" data-memo="' + it.id + '" rows="1" placeholder="메모">' + esc(it.memo) + '</textarea></td>';
       else if (variant === 'park') h += '<td>' + parkChip(it) + '</td>';
       else if (variant === 'packing') h += '<td>' + packChips(t, it) + '</td>';
@@ -545,7 +547,7 @@ function mobileDays(t, variantIn) {
         else if (variant === 'packing') mv = it.pack && it.pack.length ? '<div class="pchips">' + it.pack.map(n => '<button class="pchip' + (chk[n] ? ' done' : '') + '" data-act="pack:toggle" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div>' : '<span style="color:#c6d3e2">—</span>';
         else if (variant === 'settle') {
           const b = moneyVal(it.budget), s2 = moneyVal(it.spend);
-          sub = '<span class="sub">예산 ' + fmtWon(b) + ' · 집행 ' + fmtWon(s2) + '</span>';
+          sub = (b == null && s2 == null) ? '' : '<span class="sub">' + (b != null ? '예산 ' + fmtWon(b) : '') + (b != null && s2 != null ? ' · ' : '') + (s2 != null ? '집행 ' + fmtWon(s2) : '') + '</span>';
           mv = diffSpan(diffOf(it));
         } else mv = readOnly ? '' : '<span style="color:#c6d3e2;font-size:16px">›</span>';
         h += '<div class="mrow"' + (readOnly ? '' : ' data-act="item:edit" data-id="' + it.id + '"') + '>' + badge(it.kind) +
@@ -703,7 +705,8 @@ function saveItemModal() {
 function mapSheet(t, it) {
   if (!it) return;
   if (!it.park) { itemModal(t, it); return; }
-  const q = encodeURIComponent(((it.title || '') + ' ' + (it.memo || '')).trim() || it.title || '');
+  const focus = (it.title || '').trim();
+  const q = encodeURIComponent(focus.length >= 3 ? focus : ((focus + ' ' + (it.memo || '')).trim() || focus));
   UI.itemModal = null;
   openLayer('<div class="mask" data-mask><div class="modal" style="max-width:420px"><div class="mhead"><h3>🅿️ ' + esc(it.title) + '</h3><button class="iconbtn ghost" data-act="modal:close">✕</button></div>' +
     '<div class="mbody"><p style="font-size:13px;color:#64748b;margin:0 0 12px">주차: <b style="color:#334155">' + esc(it.park) + '</b>' + (it.memo ? ' · ' + esc(it.memo) : '') + '</p>' +

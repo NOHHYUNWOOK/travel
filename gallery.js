@@ -181,8 +181,9 @@
       '<button class="btn primary sm" data-act="gal:pick">＋ 사진·영상</button></div>' +
       '<div class="tabbody"><div class="card gal">' + notice + grid + '</div>' +
       '<input type="file" id="galFile" accept="image/*,video/*" multiple hidden>' +
-      '<details class="help" style="margin-top:16px"><summary style="font-size:13px;font-weight:800;color:#475569">일정·구분·항목 보기</summary>' +
-      '<div style="margin-top:10px">' + (T().UI.mobile ? '' : '') + window.__travel.refTable(t) + '</div></details>' +
+      '<div style="display:flex;align-items:center;gap:8px;margin:20px 2px 8px"><h3 style="font-size:15px">일정</h3>' +
+      '<span style="font-size:12px;color:#93a3b8">사진을 보면서 일정·구분·항목을 같이 봅니다</span></div>' +
+      window.__travel.refTable(t) +
       '</div>';
   }
 
@@ -212,12 +213,13 @@
       '<div class="vnav"><button data-act="gal:prev"' + (v.idx <= 0 ? ' disabled' : '') + '>← 이전</button>' +
       '<a class="btn ghost" style="background:rgba(255,255,255,.12);color:#fff;border:none" href="' + esc2(p.src) + '" target="_blank" rel="noopener">원본 열기</a>' +
       '<button data-act="gal:next"' + (v.idx >= photos.length - 1 ? ' disabled' : '') + '>다음 →</button></div></div>';
-    document.body.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden'; document.body.classList.add('has-modal');
   }
   function closeViewer() {
     G.viewer = null;
     document.getElementById('layer').innerHTML = '';
     document.body.style.overflow = '';
+    document.body.classList.remove('has-modal');
     repaint();
   }
 
