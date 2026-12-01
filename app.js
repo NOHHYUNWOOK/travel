@@ -502,8 +502,8 @@ function tableHtml(t, variantIn) {
         const b = moneyVal(it.budget), s = moneyVal(it.spend);
         if (b != null) { sumB += b; hasMoney = true; }
         if (s != null) { sumS += s; hasMoney = true; }
-        h += '<td class="c-money">' + moneyInput(it, 'budget', '0') + '</td>' +
-          '<td class="c-money">' + moneyInput(it, 'spend', '0') + '</td>' +
+        h += '<td class="c-money">' + moneyInput(it, 'budget', '–') + '</td>' +
+          '<td class="c-money">' + moneyInput(it, 'spend', '–') + '</td>' +
           '<td class="c-money">' + diffSpan(d) + '</td>';
       }
       if (variant === 'schedule') {
