@@ -73,7 +73,7 @@ const SS_UNLOCK = 'travel.unlock';
 const DATA_URL_DEFAULT = 'https://api.github.com/repos/NOHHYUNWOOK/travel-data/contents/data';
 const DATA_FILE = 'trips.json';
 
-const ST = { v: 1, years: [], trips: [], kinds: ['이동', '식사', '일정'], parks: ['도보', '매장앞'], updatedAt: 0 };
+const ST = { v: 1, years: [], trips: [], kinds: ['이동', '식사', '일정'], parks: ['도보', '매장앞'], updatedAt: 0, r2: null };
 const UI = { view: 'home', year: null, tripId: null, tab: 'schedule', settled: false, mobile: false, itemModal: null };
 const SYNC = { url: DATA_URL_DEFAULT, token: '', auto: true, lastSync: 0, lastMsg: '', sha: null, state: '', pushing: false, needPush: false };
 const GAL = { url: '', token: '' };
@@ -112,20 +112,30 @@ function normTrip(o) {
   return t;
 }
 function normState(o) {
-  const s = { v: 1, years: [], trips: [], kinds: ['이동', '식사', '일정'], parks: ['도보', '매장앞'], updatedAt: 0 };
+  const s = { v: 1, years: [], trips: [], kinds: ['이동', '식사', '일정'], parks: ['도보', '매장앞'], updatedAt: 0, r2: null };
   if (!o || typeof o !== 'object') return s;
   if (Array.isArray(o.trips)) s.trips = o.trips.map(normTrip).filter(Boolean);
   if (Array.isArray(o.years)) s.years = o.years.map(Number).filter(n => n > 1990 && n < 2200);
   if (Array.isArray(o.kinds)) { const k = o.kinds.filter(x => typeof x === 'string' && x.trim()); if (k.length) s.kinds = k; }
   if (Array.isArray(o.parks)) { const p = o.parks.filter(x => typeof x === 'string' && x.trim()); if (p.length) s.parks = p; }
   s.updatedAt = Number(o.updatedAt) || 0;
+  /* 갤러리(R2) 설정 — 비공개 저장소로만 다니고 공개 저장소에는 절대 들어가지 않습니다 */
+  if (o.r2 && typeof o.r2 === 'object') {
+    const url = String(o.r2.url || '').replace(/\/+$/, '');
+    if (url) s.r2 = { url: url, token: String(o.r2.token || ''), updatedAt: Number(o.r2.updatedAt) || 0 };
+  }
   return s;
 }
 function applyState(o) {
   const s = normState(o);
-  ST.years = s.years; ST.trips = s.trips; ST.kinds = s.kinds; ST.parks = s.parks; ST.updatedAt = s.updatedAt;
+  ST.years = s.years; ST.trips = s.trips; ST.kinds = s.kinds; ST.parks = s.parks; ST.updatedAt = s.updatedAt; ST.r2 = s.r2;
 }
-function exportObj() { return { v: 1, app: 'travel', updatedAt: ST.updatedAt, years: ST.years, kinds: ST.kinds, parks: ST.parks, trips: ST.trips }; }
+function exportObj() {
+  const o = { v: 1, app: 'travel', updatedAt: ST.updatedAt, years: ST.years, kinds: ST.kinds, parks: ST.parks, trips: ST.trips };
+  const r2 = ST.r2 || (GAL.url ? { url: GAL.url, token: GAL.token, updatedAt: 0 } : null);
+  if (r2 && r2.url) o.r2 = { url: String(r2.url).replace(/\/+$/, ''), token: String(r2.token || ''), updatedAt: Number(r2.updatedAt) || 0 };
+  return o;
+}
 
 function loadLocal() {
   try {
@@ -138,7 +148,13 @@ function loadLocal() {
   } catch (e) { }
   try {
     const raw = localStorage.getItem('travel.gal.v1');
-    if (raw) { const o = JSON.parse(raw); GAL.url = o.url || ''; GAL.token = o.token || ''; }
+    if (raw) {
+      const o = JSON.parse(raw);
+      GAL.url = o.url || ''; GAL.token = o.token || '';
+      /* 이 기기에 저장된 R2 설정이 저장소 쪽보다 최신이면 그대로 유지 */
+      const t = Number(o.updatedAt) || 0;
+      if (GAL.url && t >= ((ST.r2 && Number(ST.r2.updatedAt)) || 0)) ST.r2 = { url: GAL.url, token: GAL.token, updatedAt: t };
+    }
   } catch (e) { }
   try { UI.settled = sessionStorage.getItem(SS_UNLOCK) === '1'; } catch (e) { }
 }
@@ -146,7 +162,32 @@ function saveSyncCfg() {
   try { localStorage.setItem(LS_SYNC, JSON.stringify({ url: SYNC.url, token: SYNC.token, auto: SYNC.auto, lastSync: SYNC.lastSync, lastMsg: SYNC.lastMsg })); } catch (e) { }
 }
 function saveGalCfg() {
-  try { localStorage.setItem('travel.gal.v1', JSON.stringify({ url: GAL.url, token: GAL.token })); } catch (e) { }
+  try { localStorage.setItem('travel.gal.v1', JSON.stringify({ url: GAL.url, token: GAL.token, updatedAt: (ST.r2 && Number(ST.r2.updatedAt)) || 0 })); } catch (e) { }
+}
+/* R2 설정을 이 기기 기준으로 '바뀐 것'으로 표시 — 로컬 저장 + 비공개 저장소(travel-data) 업로드 예약 */
+function stampGalCfg() {
+  ST.r2 = GAL.url ? { url: GAL.url, token: GAL.token, updatedAt: Date.now() } : null;
+  saveGalCfg();
+  touch('galCfg');
+}
+/* 비공개 저장소의 r2 설정을 이 기기에 반영 — 이 기기 GAL 이 비었거나 원격이 더 최신일 때만 채웁니다.
+   채운 뒤에는 로컬 저장만 하고(업로드 예약 X) 갤러리를 새로 고칩니다. */
+function mergeR2(remote, localR2) {
+  const r = remote && remote.r2 && typeof remote.r2 === 'object' ? remote.r2 : null;
+  const ru = r ? String(r.url || '').replace(/\/+$/, '') : '';
+  const rTok = r ? String(r.token || '') : '';
+  const rt = r ? Number(r.updatedAt) || 0 : 0;
+  const local = localR2 || ST.r2 || (GAL.url ? { url: GAL.url, token: GAL.token, updatedAt: 0 } : null);
+  const lu = local ? Number(local.updatedAt) || 0 : -1;
+  if (ru && (!GAL.url || !GAL.token || rt > lu)) {
+    const same = GAL.url === ru && GAL.token === rTok;
+    GAL.url = ru; GAL.token = rTok;
+    ST.r2 = { url: ru, token: rTok, updatedAt: rt || Date.now() };
+    saveGalCfg();
+    if (!same && window.TravelGallery) window.TravelGallery.refresh();
+    return { changed: !same, keep: null };
+  }
+  return { changed: false, keep: local };
 }
 let saveTimer = null;
 function saveLocal() {
@@ -255,11 +296,17 @@ async function syncPull(silent) {
     let remote = null;
     try { remote = JSON.parse(txt); } catch (e) { throw new Error('저장소 파일 형식이 올바르지 않습니다'); }
     const rt = Number(remote && remote.updatedAt) || 0;
+    const prevR2 = ST.r2 ? { url: ST.r2.url, token: ST.r2.token, updatedAt: Number(ST.r2.updatedAt) || 0 } : (GAL.url ? { url: GAL.url, token: GAL.token, updatedAt: 0 } : null);
     if (rt >= (ST.updatedAt || 0)) {
       applyState(remote);
+      const merged = mergeR2(remote, prevR2);
+      if (merged.keep) ST.r2 = merged.keep;
       saveLocal(); renderAll();
-      SYNC.state = 'ok'; SYNC.lastMsg = '저장소 자료로 맞춤 · 여행 ' + ST.trips.length + '개';
+      SYNC.state = 'ok';
+      SYNC.lastMsg = '저장소 자료로 맞춤 · 여행 ' + ST.trips.length + '개' + (merged.changed ? ' · R2 설정도 받음' : '');
     } else {
+      const merged = mergeR2(remote, prevR2);
+      if (merged.keep) ST.r2 = merged.keep;
       SYNC.lastMsg = '이 기기 자료가 더 최신 — 올립니다';
       await syncPush('newer');
     }
@@ -275,6 +322,7 @@ async function syncPush(reason) {
   if (SYNC.pushing) { SYNC.needPush = true; return; }
   SYNC.pushing = true; SYNC.state = 'busy'; paintSyncDot();
   try {
+    if (!ST.r2 && GAL.url) ST.r2 = { url: GAL.url, token: GAL.token, updatedAt: Date.now() };
     const body = {
       message: '여행 자료 ' + new Date().toLocaleString('ko-KR'),
       content: b64encode(JSON.stringify(exportObj(), null, 1)),
@@ -728,6 +776,49 @@ function confirmDialog(title, msg, okLabel, fn, danger) {
   UI.confirmFn = fn;
 }
 
+/* ---------------- R2(갤러리 저장소) 연결 테스트 ---------------- */
+function setGalState(cls, msg) {
+  const st = $('#gState');
+  if (!st) return;
+  st.className = 'syncstate' + (cls ? ' ' + cls : '');
+  st.textContent = String(msg == null ? '' : msg);
+}
+function galStateText() {
+  if (!GAL.url) return 'Worker 주소·토큰을 넣고 「연결 테스트」를 누르면 결과가 여기에 남습니다.';
+  const t = ST.r2 && Number(ST.r2.updatedAt) || 0;
+  const when = t ? ' · ' + new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 저장' : '';
+  return '설정됨 · ' + GAL.url + when + ' — 「연결 테스트」로 주소·토큰을 함께 확인하세요.';
+}
+/* /health 는 토큰이 틀려도 ok:true 를 줄 수 있습니다.
+   그래서 인증 헤더를 요구하는 /list 도 함께 불러 UPLOAD_TOKEN 불일치(401)까지 확인합니다. */
+async function galTest() {
+  const t0 = Date.now();
+  const hdr = GAL.token ? { Authorization: 'Bearer ' + GAL.token } : {};
+  const getJson = async (path) => {
+    const r = await fetch(GAL.url + path, { headers: hdr, cache: 'no-store' });
+    let body = null;
+    try { body = await r.json(); } catch (e) { body = null; }
+    return { status: r.status, ok: r.ok, body: body };
+  };
+  let health;
+  try { health = await getJson('/health'); }
+  catch (e) { return { ok: false, cls: 'err', msg: '연결 실패: ' + (e && e.message ? e.message : e) + ' — 주소와 네트워크를 확인해 주세요' }; }
+  if (health.status === 404) return { ok: false, cls: 'err', msg: '연결 실패: Worker 주소가 아닌 것 같습니다 (404) — https://<이름>.<계정>.workers.dev 형태로 넣어 주세요' };
+  let list;
+  try { list = await getJson('/list?trip=_healthcheck'); }
+  catch (e) { return { ok: false, cls: 'err', msg: '연결 실패: ' + (e && e.message ? e.message : e) }; }
+  const ms = Date.now() - t0;
+  const noToken = !!(health.body && health.body.auth === false);
+  if (list.status === 401 || list.status === 403) {
+    return { ok: false, cls: 'err', msg: '업로드 토큰이 일치하지 않습니다 (401) — Cloudflare Worker 의 UPLOAD_TOKEN 값과 똑같이 넣어 주세요' + (noToken ? ' (지금 Worker 에는 UPLOAD_TOKEN 이 없습니다)' : '') };
+  }
+  if (list.status === 404) return { ok: false, cls: 'err', msg: '연결 실패: /list 주소가 없습니다 (404) — worker/travel-r2-worker.js 를 배포했는지 확인해 주세요' };
+  if (!list.ok) return { ok: false, cls: 'err', msg: '연결 실패: HTTP ' + list.status + (list.body && list.body.error ? ' · ' + list.body.error : '') };
+  if (!list.body || list.body.ok !== true) return { ok: false, cls: 'err', msg: 'Worker 응답을 확인해 주세요: ' + JSON.stringify(list.body) };
+  const n = Array.isArray(list.body.items) ? list.body.items.length : 0;
+  return { ok: true, cls: 'ok', msg: 'R2 Worker 연결 성공 · 주소·토큰·버킷 정상 (' + ms + 'ms, 사진 ' + n + '장)' + (noToken ? ' · Worker 에 UPLOAD_TOKEN 이 없어 토큰 검사는 꺼져 있습니다' : '') };
+}
+
 /* ---------------- settings ---------------- */
 function settingsModal() {
   UI.itemModal = null;
@@ -748,8 +839,9 @@ function settingsModal() {
     '<div class="set-sec"><h4>갤러리 사진 저장소 (Cloudflare R2)</h4>' +
     '<div class="field"><label>Worker 주소</label><input class="txt" id="gUrl" value="' + esc(GAL.url) + '" placeholder="https://travel-r2.아이디.workers.dev" autocomplete="off"></div>' +
     '<div class="field"><label>업로드 토큰</label><input class="txt" id="gToken" type="password" value="' + esc(GAL.token) + '" placeholder="Worker에 넣은 UPLOAD_TOKEN" autocomplete="off">' +
-    '<p class="hint">비워 두면 사진은 <b>이 기기(브라우저)에만</b> 저장됩니다. Worker 배포 방법은 저장소의 <code>worker/README.md</code> 참고.</p></div>' +
-    '<div style="display:flex;gap:8px"><button class="btn ghost sm" data-act="gal:test">연결 테스트</button><button class="btn primary sm" data-act="gal:save">저장</button></div></div>' +
+    '<p class="hint">비워 두면 사진은 <b>이 기기(브라우저)에만</b> 저장됩니다. 저장한 주소·토큰은 <b>비공개 <code>travel-data</code></b> 로 함께 동기화되어, GitHub 토큰이 있는 다른 기기에서는 자동으로 채워집니다. Worker 배포 방법은 <code>worker/README.md</code> 참고.</p></div>' +
+    '<div style="display:flex;gap:8px"><button class="btn ghost sm" data-act="gal:test">연결 테스트</button><button class="btn primary sm" data-act="gal:save">저장</button></div>' +
+    '<div class="syncstate" id="gState">' + esc(galStateText()) + '</div></div>' +
     '<div class="set-sec"><h4>구분 · 주차 옵션</h4>' +
     '<div style="font-size:12.5px;font-weight:800;color:#475569;margin-bottom:4px">구분</div><div class="optlist">' +
     ST.kinds.map(k => '<span class="opt">' + esc(k) + (['이동', '식사', '일정'].indexOf(k) < 0 ? '<button class="x" data-act="opt:del" data-type="kind" data-v="' + esc(k) + '">✕</button>' : '') + '</span>').join('') + '</div>' +
@@ -786,13 +878,26 @@ function act(name, el, e) {
       break;
     }
     case 'sync:now': { SYNC.url = $('#sUrl').value.trim(); SYNC.token = $('#sToken').value.trim(); saveSyncCfg(); syncPull(false); break; }
-    case 'gal:save': { GAL.url = $('#gUrl').value.trim().replace(/\/+$/, ''); GAL.token = $('#gToken').value.trim(); saveGalCfg(); toast('갤러리 설정을 저장했습니다'); if (window.TravelGallery) window.TravelGallery.refresh(); break; }
+    case 'gal:save': {
+      GAL.url = $('#gUrl').value.trim().replace(/\/+$/, ''); GAL.token = $('#gToken').value.trim();
+      stampGalCfg();
+      setGalState('ok', GAL.url ? 'R2 설정을 저장했습니다 · 다른 기기에도 자동으로 채워집니다' : 'R2 설정을 비웠습니다 · 사진은 이 기기에만 저장됩니다');
+      toast(GAL.url ? '갤러리 설정을 저장했습니다' : '갤러리 설정을 비웠습니다');
+      if (window.TravelGallery) window.TravelGallery.refresh();
+      break;
+    }
     case 'gal:test': {
-      GAL.url = $('#gUrl').value.trim().replace(/\/+$/, ''); GAL.token = $('#gToken').value.trim(); saveGalCfg();
-      if (!GAL.url) { toast('Worker 주소를 넣어 주세요'); break; }
-      fetch(GAL.url + '/health', { headers: { Authorization: 'Bearer ' + GAL.token } }).then(r => r.json().catch(() => ({})))
-        .then(j => toast(j && j.ok ? 'R2 Worker 연결 성공' : 'Worker 응답을 확인하세요: ' + JSON.stringify(j)))
-        .catch(err => toast('연결 실패: ' + err.message, { ms: 4000 }));
+      GAL.url = $('#gUrl').value.trim().replace(/\/+$/, ''); GAL.token = $('#gToken').value.trim();
+      if (!GAL.url) { saveGalCfg(); setGalState('err', 'Worker 주소를 넣어 주세요'); toast('Worker 주소를 넣어 주세요'); break; }
+      if (!/^https?:\/\//i.test(GAL.url)) { saveGalCfg(); setGalState('err', '주소는 https:// 로 시작해야 합니다 — 예: https://travel-r2.계정.workers.dev'); break; }
+      saveGalCfg();
+      setGalState('', '확인 중…');
+      galTest().then(res => {
+        setGalState(res.cls, res.msg);
+        /* 성공한 설정만 다른 기기로 퍼뜨립니다(오타 난 토큰이 저장소로 번지지 않게) */
+        if (res.ok) { stampGalCfg(); if (window.TravelGallery) window.TravelGallery.refresh(); }
+        else toast(res.msg, { ms: 4200 });
+      });
       break;
     }
     case 'opt:del': {

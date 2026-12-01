@@ -243,11 +243,14 @@
   }
 
   /* ---------------- events ---------------- */
+  const GAL_ACTS = ['gal:pick', 'gal:view', 'gal:del', 'gal:close', 'gal:prev', 'gal:next'];
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const a = el.dataset.act;
-    if (a.indexOf('gal:') !== 0) return;
+    /* 갤러리 버튼만 여기서 처리합니다. 설정 모달의 gal:test / gal:save 는 app.js 가 받아야 하므로
+       잡아채지 않고 그대로 흘려 보냅니다(예전에는 이 stopPropagation 때문에 연결 테스트가 먹히지 않았음). */
+    if (GAL_ACTS.indexOf(a) < 0) return;
     e.preventDefault(); e.stopPropagation();
     const t = trip();
     if (a === 'gal:pick') { const f = document.getElementById('galFile'); if (f) f.click(); }
