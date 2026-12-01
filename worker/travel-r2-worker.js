@@ -11,7 +11,22 @@
  *   GET    /file/<key>?token=<업로드토큰>        → 파일 (이미지 <img> 용, 토큰은 쿼리로도 허용)
  *   DELETE /object?key=<key>                     → { ok:true }
  *
- * [가족 공유 · 링크를 받은 사람] 토큰 없이 shareId 만으로 (삭제 불가)
+ * [👨‍👩‍👧‍👦 가족 전체 공유 · 가족 링크를 받은 사람] 토큰 없이 familyKey 만으로 (삭제 불가)
+ *   POST   /family/create                          (관리자 토큰 필요) body { familyKey, trips:[...], packingBase }
+ *   DELETE /family/<familyKey>                     (관리자 토큰 필요) 가족 공유 끄기 = 링크 즉시 무효
+ *   GET    /family/<familyKey>                     → { ok:true, updatedAt, packingUpdatedAt, trips:[...] }
+ *   GET    /family/<familyKey>/trip/<tripId>/list  → 그 여행 폴더의 사진 목록
+ *   POST   /family/<familyKey>/trip/<tripId>/upload?name=<파일명>
+ *   POST   /family/<familyKey>/trip/<tripId>/packing  → 가족이 고친 준비물만 반영(합집합, 삭제 없음)
+ *   GET    /family/<familyKey>/trip/<tripId>/file/<key>  (key 가 trips/<tripId>/ 로 시작할 때만)
+ *
+ *   · families/<familyKey>.json 에 { familyKey, updatedAt, packingUpdatedAt, trips:[...] } 이 저장되고,
+ *     서버는 이 파일로만 가족 요청을 검증합니다(그 안에 없는 tripId 는 404). 삭제 엔드포인트는 없습니다.
+ *   · 가족 스냅샷에는 예산·집행(정산)과 토큰류가 들어가지 않습니다(만들 때 서버에서도 강제 제거).
+ *   · 가족이 올린 사진은 관리자와 같은 trips/<tripId>/ 폴더에 쌓여, 앱 갤러리에도 그대로 보입니다.
+ *   · 관리자 스냅샷을 새로 올릴 때 그 사이 가족이 바꾼 준비물(packingUpdatedAt 이 더 최신)은 합쳐서 보존합니다.
+ *
+ * [여행별 공유(예전 방식) · 링크를 받은 사람] 토큰 없이 shareId 만으로 (삭제 불가)
  *   POST   /share/create                         (관리자 토큰 필요) body { shareId, tripSnapshot }
  *   DELETE /share/<shareId>                      (관리자 토큰 필요) 공유 회수
  *   GET    /share/<shareId>                      → { ok:true, tripId, updatedAt, packingUpdatedAt, trip:<스냅샷> }
@@ -38,6 +53,8 @@
  *   5) wrangler secret put ALLOWED_ORIGIN     (https://nohhyunwook.github.io)
  */
 const SHARE_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
+/* 👨‍👩‍👧‍👦 가족 전체 공유 키 — 24자 난수(A-Za-z0-9_-) */
+const FAMILY_KEY_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 /* 공유 스냅샷에서 빼야 하는 것 — 예산·집행(정산), 토큰류, 여행 자체의 공유 메타 */
 const DROP_KEYS = ['budget', 'spend', 'share', 'r2', 'token', 'uptoken', 'uploadtoken'];
@@ -51,6 +68,74 @@ function cleanSnapshot(v) {
     out[k] = cleanSnapshot(v[k]);
   }
   return out;
+}
+/* 가족 스냅샷용 여행 정리 — 필요한 필드만 남기고, 예산·집행·토큰은 cleanSnapshot 이 지웁니다 */
+function familyItem(i) {
+  if (!i || typeof i !== 'object') return null;
+  const id = String(i.id || '').slice(0, 64);
+  if (!id) return null;
+  return {
+    id: id,
+    date: String(i.date || '').slice(0, 10),
+    slot: i.slot === '오후' ? '오후' : '오전',
+    kind: String(i.kind || '일정').slice(0, 20),
+    title: String(i.title || '').slice(0, 200),
+    memo: String(i.memo || '').slice(0, 600),
+    park: String(i.park || '').slice(0, 60),
+    pack: strList(i.pack, 60, 40) || [],
+  };
+}
+function familyTrip(raw) {
+  const o = cleanSnapshot(raw) || {};
+  const id = String(o.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+  if (!id) return null;
+  const t = {
+    id: id,
+    title: String(o.title || '여행').slice(0, 120),
+    start: String(o.start || '').slice(0, 10),
+    end: String(o.end || o.start || '').slice(0, 10),
+    items: (Array.isArray(o.items) ? o.items : []).slice(0, 800).map(familyItem).filter(Boolean),
+    packExtra: strList(o.packExtra, 200, 40) || [],
+    packCheck: {},
+    created: Number(o.created) || 0,
+    updated: Number(o.updated) || 0,
+  };
+  if (o.packCheck && typeof o.packCheck === 'object') {
+    Object.keys(o.packCheck).slice(0, 400).forEach(k => {
+      const n = String(k).trim().slice(0, 40);
+      if (n && o.packCheck[k] && !t.packCheck[n]) t.packCheck[n] = true;
+    });
+  }
+  return t;
+}
+/* 관리자 스냅샷을 올릴 때, 그 사이 가족이 바꾼 준비물을 합쳐 보존합니다(지우기 없음) */
+function familyMergePacking(incoming, existing, union) {
+  if (!union || !Array.isArray(existing)) return incoming;
+  const ex = {};
+  existing.forEach(t => { if (t && t.id) ex[t.id] = t; });
+  incoming.forEach(t => {
+    const e = ex[t.id];
+    if (!e) return;
+    const byId = {};
+    (Array.isArray(e.items) ? e.items : []).forEach(i => { if (i && i.id) byId[i.id] = i; });
+    t.items.forEach(i => {
+      const old = byId[i.id];
+      if (old && Array.isArray(old.pack)) old.pack.forEach(n => { if (typeof n === 'string' && i.pack.indexOf(n) < 0) i.pack.push(n); });
+    });
+    if (Array.isArray(e.packExtra)) e.packExtra.forEach(n => { if (typeof n === 'string' && t.packExtra.indexOf(n) < 0) t.packExtra.push(n); });
+    if (e.packCheck && typeof e.packCheck === 'object') Object.keys(e.packCheck).forEach(n => { if (e.packCheck[n]) t.packCheck[n] = true; });
+  });
+  return incoming;
+}
+/* 체크 상태는 지금 목록에 있는 이름만 남깁니다 */
+function familyTidyChecks(t) {
+  const all = [];
+  t.items.forEach(i => (i.pack || []).forEach(n => { if (all.indexOf(n) < 0) all.push(n); }));
+  (t.packExtra || []).forEach(n => { if (all.indexOf(n) < 0) all.push(n); });
+  const chk = {};
+  all.forEach(n => { if (t.packCheck && t.packCheck[n]) chk[n] = true; });
+  t.packCheck = chk;
+  return t;
 }
 /* 준비물 이름 배열 — 문자열만, 앞뒤 공백 제거, 길이·개수 제한 */
 function strList(v, max, len) {
@@ -87,7 +172,7 @@ export default {
     const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim() || url.searchParams.get('token') || '';
     const authed = !env.UPLOAD_TOKEN || token === env.UPLOAD_TOKEN;
 
-    if (path === '/health') return json({ ok: true, bucket: !!(env.BUCKET), auth: !!env.UPLOAD_TOKEN, share: true });
+    if (path === '/health') return json({ ok: true, bucket: !!(env.BUCKET), auth: !!env.UPLOAD_TOKEN, share: true, family: true });
 
     const safeName = (n) => String(n || '').replace(/[\\/:*?"<>|#%]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || ('file-' + Date.now());
     const safeTrip = (n) => String(n || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'default';
@@ -147,6 +232,27 @@ export default {
         const rec = JSON.parse(await obj.text());
         return rec && typeof rec === 'object' && rec.tripId ? rec : null;
       } catch (e) { return null; }
+    };
+
+    /* 👨‍👩‍👧‍👦 가족 전체 공유 저장소 — families/<familyKey>.json */
+    const readFamily = async (key) => {
+      if (!FAMILY_KEY_RE.test(key)) return null;
+      const obj = await env.BUCKET.get(`families/${key}.json`);
+      if (!obj) return null;
+      try {
+        const rec = JSON.parse(await obj.text());
+        if (!rec || typeof rec !== 'object' || !Array.isArray(rec.trips)) return null;
+        return rec;
+      } catch (e) { return null; }
+    };
+    const writeFamily = async (rec) => {
+      const text = JSON.stringify(rec);
+      if (text.length > 1024 * 1024) return { err: '가족 공유 내용이 너무 큽니다 (최대 1MB)', status: 413 };
+      await env.BUCKET.put(`families/${rec.familyKey}.json`, text, {
+        httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: 'no-store' },
+        customMetadata: { name: 'family-' + rec.familyKey + '.json' },
+      });
+      return { ok: true, size: text.length };
     };
 
     try {
@@ -298,6 +404,165 @@ export default {
         let key = '';
         try { key = decodeURIComponent(mShareFile[2]); } catch (e) { key = mShareFile[2]; }
         if (!key.startsWith(`trips/${rec.tripId}/`)) return json({ ok: false, error: 'bad key' }, 400);
+        return sendFile(key, request);
+      }
+
+      /* ============================================================
+         👨‍👩‍👧‍👦 가족 전체 공유 — familyKey 로만 (토큰 없이 열람·준비물·사진)
+         ============================================================ */
+
+      /* 가족 공유 켜기 / 최신 내용으로 갱신 — 관리자 토큰 필요 */
+      if (path === '/family/create' && request.method === 'POST') {
+        if (!authed) return json({ ok: false, error: 'unauthorized' }, 401);
+        if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
+        let body = null;
+        try { body = await request.json(); } catch (e) { body = null; }
+        const key = String((body && (body.familyKey || body.key)) || '');
+        if (!FAMILY_KEY_RE.test(key)) return json({ ok: false, error: 'familyKey 형식이 올바르지 않습니다' }, 400);
+        if (!body || !Array.isArray(body.trips)) return json({ ok: false, error: 'trips 가 없습니다' }, 400);
+        const seen = {};
+        const trips = body.trips.slice(0, 300).map(familyTrip).filter(t => {
+          if (!t || seen[t.id]) return false;
+          seen[t.id] = true;
+          return true;
+        });
+        const now = Date.now();
+        const existing = await readFamily(key);
+        const base = Number(body.packingBase) || 0;
+        const existingPackAt = existing ? Number(existing.packingUpdatedAt) || 0 : 0;
+        /* 그 사이 가족이 준비물을 바꿨으면(내 기준보다 최신) 합쳐서 보존 */
+        const union = !!(existing && existingPackAt > 0 && existingPackAt > base);
+        if (existing) familyMergePacking(trips, existing.trips, union);
+        trips.forEach(familyTidyChecks);
+        const rec = {
+          v: 1,
+          familyKey: key,
+          updatedAt: now,
+          packingUpdatedAt: existingPackAt || now,
+          trips: trips,
+        };
+        const w = await writeFamily(rec);
+        if (w.err) return json({ ok: false, error: w.err }, w.status || 400);
+        return json({ ok: true, familyKey: key, updatedAt: rec.updatedAt, packingUpdatedAt: rec.packingUpdatedAt, trips: trips.length, mergedPacking: union });
+      }
+
+      /* 가족 공유 끄기 — 링크 즉시 무효 (사진은 관리자 폴더에 그대로) */
+      const mFamOne = path.match(/^\/family\/([A-Za-z0-9_-]{16,64})$/);
+      if (mFamOne && request.method === 'DELETE') {
+        if (!authed) return json({ ok: false, error: 'unauthorized' }, 401);
+        if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
+        await env.BUCKET.delete(`families/${mFamOne[1]}.json`);
+        return json({ ok: true, familyKey: mFamOne[1] });
+      }
+
+      /* 가족 화면 — 모든 여행 스냅샷 (공개) */
+      if (mFamOne && request.method === 'GET') {
+        if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
+        const rec = await readFamily(mFamOne[1]);
+        if (!rec) return json({ ok: false, error: '가족 공유가 종료되었거나 없는 링크입니다' }, 404);
+        return json({
+          ok: true,
+          familyKey: mFamOne[1],
+          updatedAt: Number(rec.updatedAt) || 0,
+          packingUpdatedAt: Number(rec.packingUpdatedAt) || 0,
+          trips: Array.isArray(rec.trips) ? rec.trips : [],
+        });
+      }
+
+      /* 가족 화면의 여행 안에서 — 목록·올리기·준비물 (그 여행이 스냅샷에 있을 때만) */
+      const mFamTrip = path.match(/^\/family\/([A-Za-z0-9_-]{16,64})\/trip\/([A-Za-z0-9_-]{1,64})\/(list|upload|packing)$/);
+      if (mFamTrip) {
+        if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
+        const fkey = mFamTrip[1], tripId = mFamTrip[2], action = mFamTrip[3];
+        const rec = await readFamily(fkey);
+        if (!rec) return json({ ok: false, error: '가족 공유가 종료되었거나 없는 링크입니다' }, 404);
+        const trip = (rec.trips || []).find(t => t && t.id === tripId);
+        if (!trip) return json({ ok: false, error: '이 여행은 가족 공유에 없습니다' }, 404);
+
+        /* 사진 목록 */
+        if (action === 'list' && request.method === 'GET') {
+          return json({ ok: true, tripId: tripId, items: await listPrefix(`trips/${tripId}/`) });
+        }
+
+        /* 사진·영상 올리기 — 삭제는 없습니다 */
+        if (action === 'upload' && request.method === 'POST') {
+          const type = request.headers.get('Content-Type') || 'application/octet-stream';
+          if (!/^(image|video)\//i.test(type)) return json({ ok: false, error: '사진·영상만 올릴 수 있습니다' }, 415);
+          const res = await putFile(tripId, safeName(url.searchParams.get('name')), request);
+          if (res.err) return json({ ok: false, error: res.err }, res.status || 400);
+          return json(Object.assign({ ok: true }, res));
+        }
+
+        /* 준비물 체크·추가 — 기존 항목은 지우지 않고 합칩니다 */
+        if (action === 'packing' && request.method === 'POST') {
+          let body = null;
+          try { body = await request.json(); } catch (e) { body = null; }
+          if (!body || typeof body !== 'object') return json({ ok: false, error: 'bad body' }, 400);
+          const items = Array.isArray(trip.items) ? trip.items : (trip.items = []);
+          const byId = {};
+          items.forEach(it => { if (it && typeof it.id === 'string') byId[it.id] = it; });
+          if (Array.isArray(body.items)) {
+            body.items.slice(0, 800).forEach(e => {
+              if (!e || typeof e.id !== 'string') return;
+              const it = byId[e.id];
+              if (!it) return;
+              const add = strList(e.pack, 60, 40);
+              if (!add) return;
+              const cur = Array.isArray(it.pack) ? it.pack.filter(x => typeof x === 'string') : [];
+              add.forEach(n => { if (cur.indexOf(n) < 0) cur.push(n); });
+              it.pack = cur;
+            });
+          }
+          if (body.packExtra !== undefined) {
+            const add = strList(body.packExtra, 200, 40);
+            if (add) {
+              const cur = Array.isArray(trip.packExtra) ? trip.packExtra.filter(x => typeof x === 'string') : [];
+              add.forEach(n => { if (cur.indexOf(n) < 0) cur.push(n); });
+              trip.packExtra = cur;
+            }
+          }
+          /* 체크 — 지금 목록에 있는 이름만, 서버에 있는 기존 체크는 유지 */
+          const names = [];
+          items.forEach(it => (Array.isArray(it.pack) ? it.pack : []).forEach(n => { if (names.indexOf(n) < 0) names.push(n); }));
+          (Array.isArray(trip.packExtra) ? trip.packExtra : []).forEach(n => { if (names.indexOf(n) < 0) names.push(n); });
+          if (body.packCheck && typeof body.packCheck === 'object') {
+            const chk = {};
+            Object.keys(body.packCheck).slice(0, 400).forEach(k => {
+              const n = String(k).trim().slice(0, 40);
+              if (n && names.indexOf(n) >= 0 && body.packCheck[k]) chk[n] = true;
+            });
+            trip.packCheck = chk;
+          }
+          familyTidyChecks(trip);
+          rec.packingUpdatedAt = Date.now();
+          const w = await writeFamily(rec);
+          if (w.err) return json({ ok: false, error: w.err }, w.status || 400);
+          return json({
+            ok: true,
+            tripId: tripId,
+            familyKey: fkey,
+            updatedAt: Number(rec.updatedAt) || 0,
+            packingUpdatedAt: rec.packingUpdatedAt,
+            packExtra: trip.packExtra || [],
+            packCheck: trip.packCheck || {},
+            items: items.map(i => ({ id: i.id, pack: Array.isArray(i.pack) ? i.pack : [] })),
+          });
+        }
+
+        return json({ ok: false, error: 'not found' }, 404);
+      }
+
+      /* 가족 화면의 사진 보기 — key 가 그 여행 폴더 안일 때만 */
+      const mFamFile = path.match(/^\/family\/([A-Za-z0-9_-]{16,64})\/trip\/([A-Za-z0-9_-]{1,64})\/file\/(.+)$/);
+      if (mFamFile && request.method === 'GET') {
+        if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
+        const rec = await readFamily(mFamFile[1]);
+        if (!rec) return new Response('not found', { status: 404, headers: cors });
+        const tripId = mFamFile[2];
+        if (!(rec.trips || []).some(t => t && t.id === tripId)) return new Response('not found', { status: 404, headers: cors });
+        let key = '';
+        try { key = decodeURIComponent(mFamFile[3]); } catch (e) { key = mFamFile[3]; }
+        if (!key.startsWith(`trips/${tripId}/`)) return json({ ok: false, error: 'bad key' }, 400);
         return sendFile(key, request);
       }
 

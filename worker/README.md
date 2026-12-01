@@ -55,7 +55,7 @@ wrangler secret put ALLOWED_ORIGIN   # https://nohhyunwook.github.io
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/health` | `{ ok:true, bucket:true, auth:true, share:true }` |
+| GET | `/health` | `{ ok:true, bucket:true, auth:true, share:true, family:true }` |
 | GET | `/list?trip=<여행ID>` | `{ ok:true, items:[{key,name,size,type,uploaded}] }` |
 | POST | `/upload?trip=<여행ID>&name=<파일명>` | body=파일 원본, `Content-Type` 그대로 |
 | GET | `/file/<key>?token=<토큰>` | 파일 스트리밍(이미지 `<img>` 용) |
@@ -78,19 +78,36 @@ wrangler secret put ALLOWED_ORIGIN   # https://nohhyunwook.github.io
 - 공유 스냅샷은 만들 때(`/share/create`)와 저장할 때 모두 `budget`·`spend`·토큰류를 제거합니다.
 - 공유 키는 24자 이상 난수(`A-Za-z0-9_-`)만 받습니다.
 
+### 👨‍👩‍👧‍👦 가족 전체 공유 — 토큰 없이 `familyKey` 만으로 (삭제 불가)
+
+| 메서드 | 경로 | 인증 | 설명 |
+|---|---|---|---|
+| POST | `/family/create` | 관리자 | body `{ familyKey, trips:[...], packingBase }` → `families/<familyKey>.json` 저장(정산·토큰 제거) |
+| DELETE | `/family/<familyKey>` | 관리자 | 가족 공유 끄기(링크 즉시 무효) |
+| GET | `/family/<familyKey>` | 불필요 | `{ ok:true, updatedAt, packingUpdatedAt, trips:[...] }` |
+| GET | `/family/<familyKey>/trip/<tripId>/list` | 불필요 | 그 여행 폴더(`trips/<tripId>/`)의 사진 목록 — 스냅샷에 그 여행이 있을 때만 |
+| POST | `/family/<familyKey>/trip/<tripId>/upload?name=<파일명>` | 불필요 | 사진·영상만 그 여행 폴더로 업로드 |
+| POST | `/family/<familyKey>/trip/<tripId>/packing` | 불필요 | 가족이 고친 준비물 반영 `{ items:[{id,pack}], packExtra, packCheck }` |
+| GET | `/family/<familyKey>/trip/<tripId>/file/<key>` | 불필요 | 파일 — `<key>` 가 `trips/<tripId>/` 로 시작할 때만 |
+
+- 가족 스냅샷에는 **예산·집행·토큰이 들어가지 않습니다**(`/family/create` 에서 서버가 한 번 더 제거).
+- 가족이 올린 사진은 관리자와 **같은 `trips/<tripId>/` 폴더**에 쌓여 앱 갤러리에도 그대로 보입니다. 가족 경로에는 삭제 엔드포인트가 없습니다.
+- `POST /family/create` 는 그 사이 가족이 바꾼 준비물(`packingUpdatedAt` 이 `packingBase` 보다 최신)을 **합쳐서 보존**합니다.
+- 공유에 없는 `tripId` 는 404 — 가족이 다른 여행 폴더를 들여다볼 수 없습니다.
+
 ### 공통
 - 인증: `Authorization: Bearer <UPLOAD_TOKEN>` — `/file` 은 `<img>` 때문에 쿼리 토큰도 허용합니다.
 - 업로드 최대 크기: 기본 200MB (`MAX_BYTES` 로 조정). 영상은 압축하지 않고 그대로 올립니다.
 - 모든 응답에 CORS 헤더를 붙이며, `ALLOWED_ORIGIN` 으로 출처를 제한합니다.
 
-## 4-1. 이미 배포한 Worker를 새 버전으로 올리기 (가족 공유)
+## 4-1. 이미 배포한 Worker를 새 버전으로 올리기 (공유·가족 전체 공유)
 
 공유 링크 기능은 Worker 코드가 새 버전이어야 동작합니다. **기존 설정(R2 버킷·UPLOAD_TOKEN·ALLOWED_ORIGIN)은 그대로** 두고 코드만 바꿉니다.
 
 1. Cloudflare 대시보드 → **Workers & Pages → `travel-r2` → Edit code**
 2. `worker/travel-r2-worker.js` 전체를 복사해 붙여넣고 **Deploy**
    - 저장소 원본: https://github.com/NOHHYUNWOOK/travel/blob/main/worker/travel-r2-worker.js
-3. 앱 ⚙️ 설정 → **연결 테스트** 로 확인하고, 여행에서 **🔗 → 공유 링크 만들기**
+3. 앱 ⚙️ 설정 → **연결 테스트** 로 확인하고, 홈 **👨‍👩‍👧‍👦 → 가족 공유 켜기** (여행별 공유는 여행에서 **🔗**)
 
 > `wrangler` 를 쓰신다면: `wrangler deploy worker/travel-r2-worker.js --name travel-r2 --compatibility-date=2024-11-01`
 

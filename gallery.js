@@ -10,7 +10,12 @@
   function cfg() { return T().GAL; }
   /* 🔗 가족 공유 링크로 열었을 때 — 토큰 없이 shareId 로만 오갑니다 */
   function shared() { const S = T().SHARE; return !!(S && S.id && S.worker); }
+  /* 👨‍👩‍👧‍👦 가족 전체 공유 링크로 열었을 때 — 토큰 없이 familyKey 로만 */
+  function fam() { const F = T().FAM; return !!(F && F.key && F.worker); }
+  /* 손님 모드(공유·가족 공유)에서는 사진 삭제가 없습니다 */
+  function guest() { return shared() || fam(); }
   function sid() { return T().SHARE.id; }
+  function fkey() { return T().FAM.key; }
   function trip() { const s = T(); return s.ST.trips.find(t => t.id === s.UI.tripId) || null; }
   function esc2(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   function toast(msg, opt) {
@@ -22,24 +27,27 @@
     setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .2s'; setTimeout(() => el.remove(), 220); }, (opt && opt.ms) || 3000);
   }
   function base() {
-    const S = T().SHARE;
-    return String((S && S.id && S.worker) ? S.worker : (cfg().url || '')).replace(/\/+$/, '');
+    const S = T().SHARE, F = T().FAM;
+    return String((S && S.id && S.worker) ? S.worker : (F && F.key && F.worker) ? F.worker : (cfg().url || '')).replace(/\/+$/, '');
   }
   function on() { return !!base(); }
   function encKey(key) { return String(key).split('/').map(encodeURIComponent).join('/'); }
   function listUrl(tripId) {
+    if (fam()) return base() + '/family/' + encodeURIComponent(fkey()) + '/trip/' + encodeURIComponent(tripId) + '/list';
     return shared() ? base() + '/share/' + encodeURIComponent(sid()) + '/list'
       : base() + '/list?trip=' + encodeURIComponent(tripId);
   }
   function uploadUrl(tripId, name) {
+    if (fam()) return base() + '/family/' + encodeURIComponent(fkey()) + '/trip/' + encodeURIComponent(tripId) + '/upload?name=' + encodeURIComponent(name);
     return shared() ? base() + '/share/' + encodeURIComponent(sid()) + '/upload?name=' + encodeURIComponent(name)
       : base() + '/upload?trip=' + encodeURIComponent(tripId) + '&name=' + encodeURIComponent(name);
   }
-  function fileUrl(key) {
+  function fileUrl(tripId, key) {
+    if (fam()) return base() + '/family/' + encodeURIComponent(fkey()) + '/trip/' + encodeURIComponent(tripId) + '/file/' + encKey(key);
     return shared() ? base() + '/sharesub/' + encodeURIComponent(sid()) + '/file/' + encKey(key)
       : base() + '/file/' + encKey(key) + '?token=' + encodeURIComponent(cfg().token || '');
   }
-  function authHeaders() { return shared() ? {} : { Authorization: 'Bearer ' + (cfg().token || '') }; }
+  function authHeaders() { return guest() ? {} : { Authorization: 'Bearer ' + (cfg().token || '') }; }
   function isVideo(p) { return /^video\//.test(p.type || '') || /\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(p.name || ''); }
   function fmtSize(n) { if (!n) return ''; return n > 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB'; }
 
@@ -84,7 +92,7 @@
         const r = await fetch(listUrl(tripId), { headers: authHeaders(), cache: 'no-store' });
         if (!r.ok) throw new Error('목록을 읽지 못했습니다 (HTTP ' + r.status + ')');
         const j = await r.json();
-        G.cache[tripId] = (j.items || []).map(x => ({ id: x.key, key: x.key, name: x.name || String(x.key).split('/').pop(), size: x.size, type: x.type, created: x.uploaded || 0, src: fileUrl(x.key) }));
+        G.cache[tripId] = (j.items || []).map(x => ({ id: x.key, key: x.key, name: x.name || String(x.key).split('/').pop(), size: x.size, type: x.type, created: x.uploaded || 0, src: fileUrl(tripId, x.key) }));
       } else {
         const rows = await idbAll(tripId);
         G.cache[tripId] = rows.map(p => {
@@ -180,12 +188,14 @@
   /* ---------------- 탭 HTML ---------------- */
   function tabHtml(t) {
     if (!G.cache[t.id] && !G.loading[t.id]) load(t.id);
-    const sh = shared();
+    const sh = guest();
     const photos = G.cache[t.id] || [];
     const notice = on()
-      ? (sh
-        ? '<div class="notice blue"><div>🔗 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
-        : '<div class="notice blue"><div>☁ Cloudflare R2에 저장 — 폰·PC 어디서나 같은 사진. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>')
+      ? (fam()
+        ? '<div class="notice blue"><div>👨‍👩‍👧‍👦 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
+        : sh
+          ? '<div class="notice blue"><div>🔗 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
+          : '<div class="notice blue"><div>☁ Cloudflare R2에 저장 — 폰·PC 어디서나 같은 사진. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>')
       : '<div class="notice"><div><b>R2 미설정</b> — 지금 올리는 사진은 <b>이 기기에만</b> 저장됩니다. ⚙ 설정에서 Worker 주소·토큰을 넣으면 폰·PC에서 함께 봅니다.</div></div>';
     const grid = photos.length ? '<div class="grid3">' + photos.map(p => {
       const vid = isVideo(p);
@@ -229,7 +239,7 @@
     document.getElementById('layer').innerHTML =
       '<div class="viewer"><div class="vtop"><span>' + (v.idx + 1) + ' / ' + photos.length + '</span>' +
       '<span style="opacity:.6">' + esc2(fmtSize(p.size)) + '</span><span class="spacer"></span>' +
-      (shared() ? '' : '<button data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">🗑</button>') +
+      (guest() ? '' : '<button data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">🗑</button>') +
       '<button data-act="gal:close" aria-label="닫기">✕</button></div>' +
       '<div class="vbody">' + body + '</div>' +
       '<div class="vnav"><button data-act="gal:prev"' + (v.idx <= 0 ? ' disabled' : '') + '>← 이전</button>' +
@@ -246,7 +256,7 @@
   }
 
   async function delPhoto(t, id) {
-    if (shared()) { toast('공유 링크에서는 사진을 지울 수 없습니다'); return; }
+    if (guest()) { toast('가족 공유 링크에서는 사진을 지울 수 없습니다'); return; }
     const photos = G.cache[t.id] || [];
     const p = photos.find(x => x.id === id);
     if (!p) return;

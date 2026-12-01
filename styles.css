@@ -461,5 +461,29 @@ details.help code{ background:#f1f5f9; padding:1px 5px; border-radius:5px; font-
 #shareLink{ font-size:12.5px; color:#0b5d80; background:#f7fbff; }
 .appbar .brand{ flex:0 0 auto; }
 
+/* ---------- 👨‍👩‍👧‍👦 가족 전체 공유 ---------- */
+.appbar.fam{ background:rgba(255,255,255,.95); }
+.appbar .ibtn{ position:relative; }
+.fambar{
+  display:flex; align-items:center; gap:9px; width:100%; text-align:left; margin:0 0 12px;
+  padding:11px 13px; border-radius:12px; background:#ecfdf5; border:1px solid #c7f0e0; color:#0f766e;
+  font-size:12.5px; font-weight:700;
+}
+.fambar .ic{ font-size:16px; }
+.fambar .tx{ flex:1; }
+.fambar .tx b{ font-weight:800; }
+.fambar .go{ opacity:.55; font-weight:800; }
+.famhead{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:14px; margin:10px 0 16px; }
+.famhead .fht{ display:flex; gap:10px; align-items:flex-start; }
+.famhead .fht .big{ font-size:24px; line-height:1.1; }
+.famhead .ttl{ font-size:16px; font-weight:800; letter-spacing:-.02em; }
+.famhead .sub{ font-size:12px; color:var(--muted); margin-top:2px; }
+.famhead .hint{ font-size:12px; color:#475569; line-height:1.6; margin:10px 0 0; }
+.famhead .famact{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:11px; }
+.famcount{ font-size:11.5px; color:#0f766e; background:#ecfdf5; border:1px solid #c7f0e0; border-radius:9px; padding:7px 10px; margin-top:-2px; }
+#famLink{ font-size:12px; color:#0b5d80; background:#f7fbff; }
+.steps{ margin:6px 0 0; padding-left:20px; font-size:13px; color:#334155; line-height:1.75; }
+.steps li{ margin:2px 0; }
+
 .packstat{ font-size:11.5px; font-weight:700; color:#0f766e; background:#ecfdf5; border-top:1px solid #dcf5ea; padding:7px 14px; }
 .packstat.err{ color:#b91c1c; background:#fef2f2; border-top-color:#fde2e2; }

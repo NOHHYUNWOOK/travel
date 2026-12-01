@@ -73,13 +73,17 @@ const SS_UNLOCK = 'travel.unlock';
 const DATA_URL_DEFAULT = 'https://api.github.com/repos/NOHHYUNWOOK/travel-data/contents/data';
 const DATA_FILE = 'trips.json';
 
-const ST = { v: 1, years: [], trips: [], kinds: ['이동', '식사', '일정'], parks: ['도보', '매장앞'], updatedAt: 0, r2: null, shares: {} };
+const ST = { v: 1, years: [], trips: [], kinds: ['이동', '식사', '일정'], parks: ['도보', '매장앞'], updatedAt: 0, r2: null, shares: {}, family: null };
 const UI = { view: 'home', year: null, tripId: null, tab: 'schedule', settled: false, mobile: false, itemModal: null };
 const SYNC = { url: DATA_URL_DEFAULT, token: '', auto: true, lastSync: 0, lastMsg: '', sha: null, state: '', pushing: false, needPush: false };
 const GAL = { url: '', token: '' };
 /* 🔗 가족 공유 — 링크를 받은 가족 기기에서는 토큰이 없어도 이 여행 하나만 열립니다 */
 const SHARE = { id: '', worker: '', updatedAt: 0, packingUpdatedAt: 0, error: '', note: '', fromLink: false, saving: false, savedAt: 0, packError: '' };
 const SHARE_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
+/* 👨‍👩‍👧‍👦 가족 전체 공유 — 가족 기기에서는 이 키 하나로 모든 여행을 봅니다 */
+const LS_FAMILY = 'travel.family.v1';
+const FAMILY_KEY_RE = /^[A-Za-z0-9_-]{16,64}$/;
+const FAM = { key: '', worker: '', fromLink: false, updatedAt: 0, packingUpdatedAt: 0, error: '', note: '', loading: false, fetchedAt: 0, saving: false, savedAt: 0, packError: '' };
 
 function blankTrip(title, start, end) {
   return { id: uid('t'), title: title || '새 여행', start: start, end: end, items: [], packExtra: [], packCheck: {}, created: Date.now(), updated: Date.now() };
@@ -115,7 +119,7 @@ function normTrip(o) {
   return t;
 }
 function normState(o) {
-  const s = { v: 1, years: [], trips: [], kinds: ['이동', '식사', '일정'], parks: ['도보', '매장앞'], updatedAt: 0, r2: null };
+  const s = { v: 1, years: [], trips: [], kinds: ['이동', '식사', '일정'], parks: ['도보', '매장앞'], updatedAt: 0, r2: null, shares: {}, family: null };
   if (!o || typeof o !== 'object') return s;
   if (Array.isArray(o.trips)) s.trips = o.trips.map(normTrip).filter(Boolean);
   if (Array.isArray(o.years)) s.years = o.years.map(Number).filter(n => n > 1990 && n < 2200);
@@ -136,16 +140,28 @@ function normState(o) {
       s.shares[k] = { id: id, w: String(sh.w || '').replace(/\/+$/, ''), updatedAt: Number(sh.updatedAt) || 0, packingUpdatedAt: Number(sh.packingUpdatedAt) || 0 };
     });
   }
+  /* 가족 전체 공유 키 — 같은 비공개 저장소로 다녀 다른 기기에서도 같은 링크를 씁니다 */
+  if (o.family && typeof o.family === 'object' && FAMILY_KEY_RE.test(String(o.family.key || ''))) {
+    s.family = {
+      key: String(o.family.key),
+      w: String(o.family.w || '').replace(/\/+$/, ''),
+      updatedAt: Number(o.family.updatedAt) || 0,
+      packingUpdatedAt: Number(o.family.packingUpdatedAt) || 0,
+      created: Number(o.family.created) || 0,
+      savedAt: Number(o.family.savedAt) || 0,
+    };
+  }
   return s;
 }
 function applyState(o) {
   const s = normState(o);
-  ST.years = s.years; ST.trips = s.trips; ST.kinds = s.kinds; ST.parks = s.parks; ST.updatedAt = s.updatedAt; ST.r2 = s.r2; ST.shares = s.shares;
+  ST.years = s.years; ST.trips = s.trips; ST.kinds = s.kinds; ST.parks = s.parks; ST.updatedAt = s.updatedAt; ST.r2 = s.r2; ST.shares = s.shares; ST.family = s.family;
 }
 function exportObj() {
   const o = { v: 1, app: 'travel', updatedAt: ST.updatedAt, years: ST.years, kinds: ST.kinds, parks: ST.parks, trips: ST.trips };
   const sh = ST.shares || {};
   if (Object.keys(sh).length) o.shares = sh;
+  if (ST.family && ST.family.key) o.family = ST.family;
   const r2 = ST.r2 || (GAL.url ? { url: GAL.url, token: GAL.token, updatedAt: 0 } : null);
   /* updatedAt 이 있는(=저장·연결 테스트로 확인된) 설정만 실어 보냅니다 — 오타 난 채로 실패한 값이 다른 기기로 번지지 않게 */
   if (r2 && r2.url && (Number(r2.updatedAt) || 0) > 0) o.r2 = { url: String(r2.url).replace(/\/+$/, ''), token: String(r2.token || ''), updatedAt: Number(r2.updatedAt) || 0 };
@@ -221,10 +237,13 @@ function touch(reason) {
   ST.updatedAt = Date.now(); saveLocal(); schedulePush(); paintSyncDot();
   if (reason) console.log('[travel] touch ·', reason);
   scheduleShareRefresh(reason);
+  scheduleFamilyRefresh();
 }
 
 /* ---------------- 🔗 가족 공유 링크 ---------------- */
-function shareMode() { return !!SHARE.id; }
+/* 가족 공유도 '손님 모드' — 링크로 연 화면은 저장·수정 없이 보기 전용입니다 */
+function shareMode() { return !!SHARE.id || !!FAM.key; }
+function familyMode() { return !!FAM.key; }
 function newShareId() {
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
   let s = '';
@@ -309,18 +328,23 @@ function scheduleShareRefresh() {
 function packChecks(t) { return (t && t.packCheck) || {}; }
 /* 가족이 고친 준비물을 Worker에 저장 — 체크·추가만 (지우기 없음). 0.5초 모아서 한 번 */
 let packTimer = null;
+function guestPackUrl(t) {
+  if (FAM.key && t) return familyBase() + '/family/' + encodeURIComponent(FAM.key) + '/trip/' + encodeURIComponent(t.id) + '/packing';
+  if (SHARE.id) return SHARE.worker + '/share/' + encodeURIComponent(SHARE.id) + '/packing';
+  return '';
+}
 function queueSharePackSave(t) {
-  if (!shareMode() || !SHARE.worker) return;
-  SHARE.saving = true;
+  if (!shareMode() || !guestPackUrl(t)) return;
+  SHARE.saving = true; FAM.saving = true;
   clearTimeout(packTimer);
   packTimer = setTimeout(() => { postSharePacking(t); }, 500);
   paintPackStatus();
 }
 async function postSharePacking(t) {
-  const w = SHARE.worker;
-  if (!w || !t) return false;
+  const u = guestPackUrl(t);
+  if (!u || !t) return false;
   try {
-    const r = await fetch(w + '/share/' + encodeURIComponent(SHARE.id) + '/packing', {
+    const r = await fetch(u, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -337,15 +361,14 @@ async function postSharePacking(t) {
     (t.items || []).forEach(it => { if (map[it.id]) it.pack = map[it.id].slice(); });
     if (Array.isArray(j.packExtra)) t.packExtra = j.packExtra.slice();
     if (j.packCheck && typeof j.packCheck === 'object') t.packCheck = Object.assign({}, j.packCheck);
-    SHARE.packingUpdatedAt = Number(j.packingUpdatedAt) || Date.now();
-    SHARE.saving = false;
-    SHARE.savedAt = Date.now();
+    if (FAM.key) { FAM.packingUpdatedAt = Number(j.packingUpdatedAt) || Date.now(); FAM.saving = false; FAM.savedAt = Date.now(); FAM.packError = ''; }
+    else { SHARE.packingUpdatedAt = Number(j.packingUpdatedAt) || Date.now(); SHARE.saving = false; SHARE.savedAt = Date.now(); }
     paintPackStatus();
     rerenderTrip();
     return true;
   } catch (e) {
-    SHARE.saving = false;
-    SHARE.packError = e.message;
+    SHARE.saving = false; FAM.saving = false;
+    SHARE.packError = e.message; FAM.packError = e.message;
     paintPackStatus();
     toast('준비물을 저장하지 못했습니다: ' + e.message, { ms: 3800 });
     return false;
@@ -354,9 +377,12 @@ async function postSharePacking(t) {
 function paintPackStatus() {
   const el = document.getElementById('packStatus');
   if (!el) return;
-  const when = SHARE.savedAt ? new Date(SHARE.savedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '';
-  el.textContent = SHARE.saving ? '저장 중…' : SHARE.packError ? ('저장 실패: ' + SHARE.packError) : (when ? '가족과 함께 고치는 중 · ' + when + ' 저장됨' : '가족과 함께 고치는 중 — 체크·추가가 바로 저장됩니다');
-  el.className = 'packstat' + (SHARE.packError ? ' err' : '');
+  const saving = FAM.key ? FAM.saving : SHARE.saving;
+  const err = FAM.key ? FAM.packError : SHARE.packError;
+  const when0 = FAM.key ? FAM.savedAt : SHARE.savedAt;
+  const when = when0 ? new Date(when0).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '';
+  el.textContent = saving ? '저장 중…' : err ? ('저장 실패: ' + err) : (when ? '가족과 함께 고치는 중 · ' + when + ' 저장됨' : '가족과 함께 고치는 중 — 체크·추가가 바로 저장됩니다');
+  el.className = 'packstat' + (err ? ' err' : '');
 }
 /* 노현욱 님 앱: 가족이 고친 준비물을 가져와 합칩니다 (최신 packingUpdatedAt 기준) */
 function applyPackingFromShare(t, trip) {
@@ -394,6 +420,154 @@ async function copyText(txt) {
     document.body.appendChild(ta); ta.select();
     const ok = document.execCommand('copy'); ta.remove(); return ok;
   } catch (e) { return false; }
+}
+
+/* ---------------- 👨‍👩‍👧‍👦 가족 전체 공유 (관리자 쪽) ---------------- */
+function newFamilyKey() {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  let s = '';
+  try {
+    const buf = new Uint8Array(24); crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length; i++) s += A[buf[i] % A.length];
+  } catch (e) {
+    for (let i = 0; i < 24; i++) s += A[Math.floor(Math.random() * A.length)];
+  }
+  return s;
+}
+function familyBase() {
+  if (FAM.worker) return String(FAM.worker).replace(/\/+$/, '');
+  return String((ST.family && ST.family.w) || GAL.url || '').replace(/\/+$/, '');
+}
+/* 가족에게 보내는 여행 한 개 — 예산·집행(정산)과 토큰류는 넣지 않습니다 */
+function familyTripSnap(t) {
+  return {
+    id: t.id, title: t.title, start: t.start, end: t.end,
+    items: (t.items || []).map(i => ({
+      id: i.id, date: i.date, slot: i.slot, kind: i.kind, title: i.title,
+      memo: i.memo || '', park: i.park || '', pack: (i.pack || []).slice(),
+    })),
+    packExtra: (t.packExtra || []).slice(),
+    packCheck: Object.assign({}, t.packCheck || {}),
+    created: t.created || 0, updated: t.updated || 0,
+  };
+}
+function familySnapshot() { return (ST.trips || []).map(familyTripSnap); }
+function familyLinkOf(f) { return sharePageUrl() + '?family=' + encodeURIComponent(f.key) + '&w=' + encodeURIComponent(f.w || ''); }
+/* 가족 공유 켜기 / 최신 내용으로 갱신 — POST /family/create (모든 여행 한 번에) */
+async function familyCreate() {
+  const f = ST.family;
+  if (!f || !f.key) throw new Error('가족 공유가 꺼져 있습니다');
+  const w = familyBase();
+  if (!w) throw new Error('먼저 ⚙️ 설정의 갤러리(R2) Worker 주소를 넣어 주세요');
+  const r = await fetch(w + '/family/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (GAL.token || '') },
+    body: JSON.stringify({ familyKey: f.key, packingBase: Number(f.packingUpdatedAt) || 0, trips: familySnapshot() }),
+  });
+  let j = null; try { j = await r.json(); } catch (e) { j = null; }
+  if (r.status === 401 || r.status === 403) throw new Error('업로드 토큰이 맞지 않습니다 — ⚙️ 설정의 R2 토큰을 확인해 주세요');
+  if (r.status === 404) throw new Error('Worker에 가족 공유 기능이 없습니다 — worker/travel-r2-worker.js 를 새 버전으로 올려 주세요');
+  if (!r.ok || !j || j.ok !== true) throw new Error((j && j.error) || ('HTTP ' + r.status));
+  ST.family = {
+    key: f.key, w: w, created: Number(f.created) || Date.now(),
+    updatedAt: Number(j.updatedAt) || Date.now(),
+    packingUpdatedAt: Number(j.packingUpdatedAt) || Number(f.packingUpdatedAt) || 0,
+    savedAt: Date.now(),
+  };
+  saveLocal();
+  return ST.family;
+}
+async function familyTurnOn() {
+  if (ST.family && ST.family.key) return familyCreate();
+  const w = String(GAL.url || '').replace(/\/+$/, '');
+  if (!w) throw new Error('먼저 갤러리(R2) Worker 주소를 넣어 주세요');
+  ST.family = { key: newFamilyKey(), w: w, created: Date.now(), updatedAt: 0, packingUpdatedAt: 0, savedAt: 0 };
+  try { return await familyCreate(); } catch (e) { ST.family = null; throw e; }
+}
+/* 가족 공유 끄기 — families/<familyKey>.json 삭제로 링크 즉시 무효 */
+async function familyRemove() {
+  const f = ST.family;
+  if (!f) return;
+  const w = familyBase();
+  if (w) {
+    const r = await fetch(w + '/family/' + encodeURIComponent(f.key), {
+      method: 'DELETE', headers: { 'Authorization': 'Bearer ' + (GAL.token || '') },
+    });
+    let j = null; try { j = await r.json(); } catch (e) { j = null; }
+    if (!r.ok || !j || j.ok !== true) throw new Error((j && j.error) || ('HTTP ' + r.status));
+  }
+  ST.family = null; saveLocal(); schedulePush();
+}
+/* 가족이 고친 준비물을 내 여행에 합칩니다 — 이름은 더하기만(지우기 없음), 체크는 켜기만 */
+function mergeFamilyPackingLocal(lt, rt) {
+  if (!lt || !rt) return false;
+  let changed = false;
+  const byId = {};
+  (rt.items || []).forEach(i => { if (i && i.id) byId[i.id] = i; });
+  (lt.items || []).forEach(it => {
+    const r = byId[it.id];
+    if (!r || !Array.isArray(r.pack)) return;
+    r.pack.forEach(n => {
+      if (typeof n === 'string' && n && (it.pack || []).indexOf(n) < 0) { (it.pack = it.pack || []).push(n); changed = true; }
+    });
+  });
+  (Array.isArray(rt.packExtra) ? rt.packExtra : []).forEach(n => {
+    if (typeof n === 'string' && n && (lt.packExtra || []).indexOf(n) < 0) { (lt.packExtra = lt.packExtra || []).push(n); changed = true; }
+  });
+  lt.packCheck = lt.packCheck || {};
+  if (rt.packCheck && typeof rt.packCheck === 'object') {
+    Object.keys(rt.packCheck).forEach(n => { if (rt.packCheck[n] && !lt.packCheck[n]) { lt.packCheck[n] = true; changed = true; } });
+  }
+  return changed;
+}
+/* 가족 공유 스냅샷 읽기 — 앱을 열거나 동기화할 때 가족 준비물 변경분을 합칩니다 */
+async function familyPull() {
+  const f = ST.family;
+  if (!f || !f.key) return null;
+  const w = familyBase();
+  if (!w) return null;
+  const r = await fetch(w + '/family/' + encodeURIComponent(f.key), { cache: 'no-store' });
+  if (r.status === 404) return { gone: true };
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  let j = null; try { j = await r.json(); } catch (e) { j = null; }
+  if (!j || j.ok !== true) throw new Error((j && j.error) || 'bad response');
+  const remoteAt = Number(j.updatedAt) || 0;
+  const packAt = Number(j.packingUpdatedAt) || 0;
+  let changed = false;
+  if (packAt > (Number(f.packingUpdatedAt) || 0) && Array.isArray(j.trips)) {
+    j.trips.forEach(rt => {
+      const lt = (ST.trips || []).find(x => x.id === rt.id);
+      if (lt && mergeFamilyPackingLocal(lt, rt)) changed = true;
+    });
+  }
+  f.updatedAt = Math.max(Number(f.updatedAt) || 0, remoteAt);
+  f.packingUpdatedAt = Math.max(Number(f.packingUpdatedAt) || 0, packAt);
+  if (changed) { ST.updatedAt = Date.now(); saveLocal(); schedulePush(); }
+  return { changed: changed, updatedAt: remoteAt, packingUpdatedAt: packAt };
+}
+let famTimer = null;
+/* 여행을 추가·수정·삭제하면 잠깐 모았다가 가족 스냅샷도 최신으로 */
+function scheduleFamilyRefresh() {
+  if (shareMode()) return;
+  const f = ST.family;
+  if (!f || !f.key || !familyBase()) return;
+  clearTimeout(famTimer);
+  famTimer = setTimeout(() => { familyPush('auto'); }, 2200);
+}
+async function familyPush(reason) {
+  if (shareMode()) return false;
+  const f = ST.family;
+  if (!f || !f.key) return false;
+  try { await familyPull(); } catch (e) { }
+  try {
+    await familyCreate();
+    if (reason && reason !== 'auto') toast('가족 공유를 최신으로 갱신했습니다');
+    return true;
+  } catch (e) {
+    console.warn('[travel] family push failed', e);
+    if (reason && reason !== 'auto') toast('가족 공유를 갱신하지 못했습니다: ' + e.message, { ms: 3800 });
+    return false;
+  }
 }
 
 /* ---------------- state helpers ---------------- */
@@ -501,6 +675,7 @@ async function syncPull(silent) {
       await syncPush('newer');
     }
     SYNC.lastSync = Date.now(); saveSyncCfg(); paintSyncDot();
+    if (ST.family && ST.family.key) scheduleFamilyRefresh();
   } catch (e) {
     SYNC.state = 'err'; SYNC.lastMsg = '불러오지 못했습니다: ' + e.message;
     paintSyncDot();
@@ -622,7 +797,24 @@ function moveItem(t, id, dir) {
 function renderTopbar() {
   const t = currentTrip();
   const dot = '<span class="sdot" id="sdot"></span>';
-  if (shareMode()) {
+  if (familyMode()) {
+    /* 가족 화면 상단 — 📲 앱으로 설치 + 🔄 새로고침 (설정·수정 없음) */
+    if (UI.view === 'trip' && t) {
+      const n = nights(t.start, t.end);
+      $('#topbar').innerHTML =
+        '<div class="appbar fam"><button class="back" data-act="fam:home" aria-label="뒤로">←</button>' +
+        '<div class="t-head"><div class="ttl">' + esc(t.title) + '</div>' +
+        '<div class="sub">' + dLabel(t.start) + ' ~ ' + dLabel(t.end) + ' · ' + (n === 0 ? '당일' : n + '박 ' + (n + 1) + '일') + ' · 가족 공유</div></div>' +
+        installBtnHtml() + '<button class="iconbtn" data-act="fam:reload" aria-label="새로고침" title="새로고침">🔄</button></div>';
+    } else {
+      $('#topbar').innerHTML =
+        '<div class="appbar fam"><div class="brand">👨‍👩‍👧‍👦 <b>가족 여행</b></div><div class="spacer"></div>' +
+        installBtnHtml() + '<button class="iconbtn" data-act="fam:reload" aria-label="새로고침" title="새로고침">🔄</button></div>';
+    }
+    paintInstallBtn();
+    return;
+  }
+  if (SHARE.id) {
     if (!t) { $('#topbar').innerHTML = '<div class="appbar"><div class="brand">🔗 <b>가족 공유</b></div></div>'; return; }
     const n = nights(t.start, t.end);
     $('#topbar').innerHTML =
@@ -635,6 +827,7 @@ function renderTopbar() {
   if (!t) {
     $('#topbar').innerHTML =
       '<div class="appbar"><div class="brand">✈️ <b>여행</b></div><div class="spacer"></div>' + dot +
+      '<button class="iconbtn" data-act="family:open" aria-label="가족 공유" title="가족 공유">👨‍👩‍👧‍👦</button>' +
       '<button class="iconbtn" data-act="settings:open" aria-label="설정">⚙️</button></div>';
   } else {
     const n = nights(t.start, t.end);
@@ -649,14 +842,15 @@ function renderTopbar() {
 }
 function renderYearbar() {
   const el = $('#yearbar');
-  if (UI.view !== 'home' || shareMode()) { el.innerHTML = ''; el.style.display = 'none'; return; }
+  if (UI.view !== 'home' || (shareMode() && !familyMode())) { el.innerHTML = ''; el.style.display = 'none'; return; }
   el.style.display = '';
   const years = yearList();
+  const actName = familyMode() ? 'fam:year' : 'year:set';
   el.innerHTML = years.map(y => {
     const c = tripsOfYear(y).length;
-    return '<button class="ychip' + (y === UI.year ? ' on' : '') + '" data-act="year:set" data-y="' + y + '">' +
+    return '<button class="ychip' + (y === UI.year ? ' on' : '') + '" data-act="' + actName + '" data-y="' + y + '">' +
       '<span class="n">' + y + '</span>' + (c ? '<span class="cnt">' + c + '</span>' : '') + '</button>';
-  }).join('') + '<button class="ychip add" data-act="year:add">＋ 연도</button>';
+  }).join('') + (familyMode() ? '' : '<button class="ychip add" data-act="year:add">＋ 연도</button>');
 }
 
 /* ---------------- home ---------------- */
@@ -682,6 +876,7 @@ function renderHome() {
   $('#view').innerHTML =
     '<div class="year-head"><h2>' + UI.year + '년</h2><span class="cnt">' + (list.length ? list.length + '개 여행' : '') + '</span><div class="spacer"></div>' +
     '<button class="btn primary" data-act="trip:new">＋ 여행 추가</button></div>' +
+    (ST.family && ST.family.key ? '<button class="fambar" data-act="family:open"><span class="ic">👨‍👩‍👧‍👦</span><span class="tx">가족 공유 중 — 여행 <b>' + ST.trips.length + '개</b>를 한 링크로</span><span class="go">›</span></button>' : '') +
     (list.length ? '<div class="trip-list">' + cards + '</div>' :
       '<div class="empty"><span class="big">🧳</span><p>' + UI.year + '년에 등록된 여행이 없습니다.<br>여행을 추가하면 날짜별 오전·오후 일정이 자동으로 만들어집니다.</p>' +
       '<button class="btn primary" data-act="trip:new">＋ 여행 추가</button></div>') +
@@ -689,9 +884,94 @@ function renderHome() {
     esc(SYNC.url ? (SYNC.token ? (SYNC.lastMsg || 'GitHub 비공개 저장소와 연결됨') : '이 기기에만 저장 중 — 설정에서 GitHub 토큰을 넣으면 폰·PC 동기화') : '이 기기에만 저장 중') + '</div>';
 }
 
+/* ---------------- 👨‍👩‍👧‍👦 가족 화면 — 모든 여행 목록 ---------------- */
+function famDefaultYear(years) {
+  const cur = new Date().getFullYear();
+  if (tripsOfYear(cur).length) return cur;
+  const today = todayStr();
+  const upcoming = ST.trips.filter(t => t.start >= today).sort((a, b) => (a.start < b.start ? -1 : 1))[0];
+  if (upcoming) return parseDate(upcoming.start).getFullYear();
+  const past = ST.trips.slice().sort((a, b) => (a.start < b.start ? 1 : -1))[0];
+  if (past) return parseDate(past.start).getFullYear();
+  return years[0] || cur;
+}
+function famCard(t) {
+  const n = nights(t.start, t.end);
+  const today = todayStr();
+  const dleft = Math.round((parseDate(t.start) - parseDate(today)) / 86400000);
+  const dd = dleft > 0 ? '<span class="dday">D-' + dleft + '</span>' : (parseDate(today) >= parseDate(t.start) && parseDate(today) <= parseDate(t.end)) ? '<span class="dday">여행 중</span>' : '<span class="dday past">지난 여행</span>';
+  const pk = packNames(t).length;
+  return '<article class="trip-card" data-act="fam:trip" data-id="' + t.id + '">' +
+    '<div class="row1"><div class="ttl">' + esc(t.title) + '</div>' + dd + '</div>' +
+    '<div class="tm"><span>' + dLabel(t.start) + ' ~ ' + dLabel(t.end) + '</span><span class="dot"></span><span>' + (n === 0 ? '당일' : n + '박 ' + (n + 1) + '일') + '</span></div>' +
+    '<div class="chips"><span class="mini blue">일정 ' + t.items.length + '개</span>' + (pk ? '<span class="mini">준비물 ' + packDoneCount(t) + '/' + pk + '</span>' : '') + '</div>' +
+    '</article>';
+}
+function renderFamilyHome() {
+  const years = yearList();
+  if (UI.year == null || years.indexOf(UI.year) < 0) UI.year = famDefaultYear(years);
+  const list = tripsOfYear(UI.year);
+  const when = FAM.updatedAt ? new Date(FAM.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const head = '<div class="famhead"><div class="fht"><span class="big">👨‍👩‍👧‍👦</span><div><div class="ttl">우리 가족 여행</div>' +
+    '<div class="sub">지난 여행부터 앞으로 추가되는 여행까지 자동으로 보여요</div></div></div>' +
+    '<p class="hint">일정·메모·주차는 보기만, <b>준비물 체크·추가</b>와 <b>사진 올리기</b>는 가족 모두 함께 할 수 있습니다. 정산은 보이지 않습니다.</p>' +
+    '<div class="famact">' + (INSTALL.installed ? '<span class="tagro">📱 홈 화면 앱으로 열고 있습니다</span>' : '<button class="btn primary sm" data-act="fam:install">📲 앱으로 설치하기</button>') +
+    '<button class="btn ghost sm" data-act="fam:reload">🔄 새로고침</button></div></div>';
+  $('#view').innerHTML = head +
+    '<div class="year-head"><h2>' + UI.year + '년</h2><span class="cnt">' + (list.length ? list.length + '개 여행' : '') + '</span></div>' +
+    (list.length ? '<div class="trip-list">' + list.map(famCard).join('') + '</div>' :
+      '<div class="empty"><span class="big">🧳</span><p>' + UI.year + '년에는 아직 여행이 없습니다.<br>여행을 만든 분이 여행을 추가하면 여기에 바로 보입니다.</p></div>') +
+    (when ? '<div style="margin-top:18px;font-size:12px;color:#93a3b8">가족 공유 · 마지막 갱신 ' + esc(when) + '</div>' : '');
+  paintInstallBtn();
+}
+
+/* ---------------- 📲 홈 화면에 앱으로 추가 (PWA) ---------------- */
+const INSTALL = { evt: null, installed: false };
+function installBtnHtml() {
+  if (INSTALL.installed) return '';
+  return '<button class="iconbtn ibtn" id="installBtn" data-act="fam:install" aria-label="앱으로 설치하기" title="앱으로 설치하기">📲</button>';
+}
+function paintInstallBtn() {
+  const b = document.getElementById('installBtn');
+  if (b) b.style.display = INSTALL.installed ? 'none' : '';
+}
+function initInstall() {
+  window.addEventListener('beforeinstallprompt', e => { try { e.preventDefault(); } catch (er) { } INSTALL.evt = e; });
+  window.addEventListener('appinstalled', () => { INSTALL.evt = null; INSTALL.installed = true; paintInstallBtn(); toast('앱을 설치했습니다 — 홈 화면 아이콘으로 바로 열립니다', { ms: 4400 }); });
+  try { if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) INSTALL.installed = true; } catch (e) { }
+  try { if (navigator.standalone === true) INSTALL.installed = true; } catch (e) { }
+}
+function installApp() {
+  if (INSTALL.installed) { toast('이미 홈 화면 앱으로 열고 있습니다'); return; }
+  if (INSTALL.evt) {
+    const evt = INSTALL.evt; INSTALL.evt = null;
+    try {
+      evt.prompt();
+      if (evt.userChoice && evt.userChoice.then) evt.userChoice.then(c => { if (c && c.outcome === 'accepted') toast('앱을 설치했습니다'); }).catch(() => { });
+    } catch (e) { toast('설치 창을 열지 못했습니다 — 브라우저 메뉴에서 「홈 화면에 추가」를 눌러 주세요', { ms: 4200 }); }
+    return;
+  }
+  const ua = navigator.userAgent || '';
+  const ios = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const android = /android/i.test(ua);
+  const steps = ios
+    ? '<ol class="steps"><li>사파리 아래쪽 <b>공유</b> 버튼(⬆️)을 누릅니다</li><li>목록에서 <b>홈 화면에 추가</b>를 고릅니다</li><li>오른쪽 위 <b>추가</b>를 누르면 끝</li></ol>'
+    : android
+      ? '<ol class="steps"><li>크롬 오른쪽 위 <b>⋮</b> 메뉴를 누릅니다</li><li><b>앱 설치</b> 또는 <b>홈 화면에 추가</b>를 고릅니다</li><li><b>설치</b>를 누르면 끝</li></ol>'
+      : '<ol class="steps"><li>브라우저 메뉴에서 <b>앱 설치</b> 또는 <b>홈 화면에 추가</b>를 고릅니다</li><li>추가를 누르면 끝</li></ol>';
+  openLayer('<div class="mask" data-mask><div class="modal" style="max-width:430px"><div class="mhead"><h3>📲 앱으로 설치하기</h3><button class="iconbtn ghost" data-act="modal:close">✕</button></div>' +
+    '<div class="mbody"><p style="font-size:13.5px;color:#475569;line-height:1.65;margin:2px 0 10px">홈 화면에 아이콘으로 두면, 앱을 누를 때 <b>가족 여행 화면이 바로</b> 열립니다.</p>' + steps +
+    '<p class="hint" style="margin-top:12px">이미 설치한 뒤라면 홈 화면의 여행 아이콘을 눌러 주세요. 가족 공유 모드가 그대로 기억됩니다.</p></div>' +
+    '<div class="mfoot"><div class="spacer"></div><button class="btn primary" data-act="modal:close">알겠습니다</button></div></div></div>');
+}
+
 /* ---------------- trip view ---------------- */
 const TABS = [['schedule', '📅 일정'], ['memo', '📝 메모'], ['park', '🅿️ 주차'], ['packing', '🎒 준비물'], ['settle', '🔒 정산'], ['gallery', '📷 갤러리']];
 function shareBar() {
+  if (familyMode()) {
+    const when = FAM.updatedAt ? ' · ' + new Date(FAM.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 갱신' : '';
+    return '<div class="sharebar"><span class="ic">👨‍👩‍👧‍👦</span><div>가족 공유 모드<b> · 일정 보기 · 준비물 체크 · 사진 올리기</b><span class="sub">수정·삭제·정산은 없습니다' + esc(when) + '</span></div></div>';
+  }
   const when = SHARE.updatedAt ? ' · ' + new Date(SHARE.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 갱신' : '';
   return '<div class="sharebar"><span class="ic">🔗</span><div>가족 공유 모드<b> · 일정 보기 · 사진 올리기</b><span class="sub">보기 전용 (수정·삭제·정산 없음)' + esc(when) + '</span></div></div>';
 }
@@ -928,6 +1208,7 @@ function renderAll() {
   renderTopbar();
   renderYearbar();
   if (UI.view === 'trip' && currentTrip()) renderTripView();
+  else if (familyMode()) { UI.view = 'home'; renderFamilyHome(); }
   else if (!shareMode()) { UI.view = 'home'; renderHome(); }
   paintSyncDot();
 }
@@ -1126,6 +1407,9 @@ function settingsModal() {
     '<button class="btn danger sm" data-act="data:reset">전체 초기화</button></div>' +
     '<input type="file" id="importFile" accept="application/json,.json" hidden>' +
     '<p class="hint" style="margin-top:8px">여행 ' + ST.trips.length + '개 · 마지막 동기화 ' + (SYNC.lastSync ? new Date(SYNC.lastSync).toLocaleString('ko-KR') : '없음') + '</p></div>' +
+    '<div class="set-sec"><h4>👨‍👩‍👧‍👦 가족 전체 공유</h4>' +
+    '<p class="hint" style="margin:0 0 8px">' + (ST.family && ST.family.key ? '가족 공유 중 — 여행 <b>' + ST.trips.length + '개</b>가 링크 하나로 보입니다.' : '링크 하나로 지난 여행부터 모두 (가족은 보기 + 준비물 체크·사진 올리기만).') + '</p>' +
+    '<button class="btn ghost sm" data-act="family:open">' + (ST.family && ST.family.key ? '가족 공유 링크 보기' : '👨‍👩‍👧‍👦 가족 공유 켜기') + '</button></div>' +
     '<div class="set-sec" style="text-align:center;color:#a8b4c4;font-size:11.5px">여행 노트 · 버전 1.0 · 노현욱 님 전용</div>' +
     '</div></div></div>');
 }
@@ -1168,6 +1452,45 @@ function shareModal(t) {
   if (inp) setTimeout(() => { try { inp.focus(); inp.setSelectionRange(0, inp.value.length); } catch (e) { } }, 80);
 }
 
+/* ---------------- 👨‍👩‍👧‍👦 가족 전체 공유 모달 (관리자) ---------------- */
+function setFamState(cls, msg) {
+  const el = $('#famState');
+  if (!el) return;
+  el.className = 'syncstate' + (cls ? ' ' + cls : '');
+  el.textContent = String(msg == null ? '' : msg);
+}
+function familyModal() {
+  UI.itemModal = null;
+  const f = ST.family && ST.family.key ? ST.family : null;
+  const r2ok = !!String(GAL.url || '').trim();
+  const lead = '링크 <b>하나</b>로 <b>지난 여행부터 앞으로 추가할 여행까지 전부</b> 가족에게 보입니다. 가족은 <b>일정·메모·주차·준비물·갤러리</b>를 보고, <b>준비물 체크·추가</b>와 <b>사진 올리기</b>를 함께 할 수 있습니다. <b>🔒 정산(예산·집행)</b>은 보이지 않고, 여행을 고치거나 지우는 버튼도 없습니다.';
+  let body;
+  if (!r2ok) {
+    body = '<div class="notice"><div><b>갤러리(R2)부터 연결해 주세요.</b> 가족 공유 링크와 가족이 올린 사진은 Cloudflare R2에 저장됩니다. ⚙️ 설정에서 Worker 주소·업로드 토큰을 넣으면 여기서 켤 수 있습니다.</div></div>' +
+      '<div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary sm" data-act="settings:open">⚙️ 설정 열기</button></div>';
+  } else if (f) {
+    const when = f.savedAt || f.updatedAt ? new Date(f.savedAt || f.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    body = '<p class="sharelead">' + lead + '</p>' +
+      '<div class="field"><label>가족 공유 링크 (이 하나만 보내면 됩니다)</label><input class="txt" id="famLink" value="' + esc(familyLinkOf(f)) + '" readonly></div>' +
+      '<div class="famcount">👨‍👩‍👧‍👦 지금 공유 중인 여행 <b>' + ST.trips.length + '개</b> — 여행을 추가하거나 일정을 고치면 자동으로 최신이 됩니다.</div>' +
+      '<div class="shareacts"><button class="btn primary sm" data-act="family:copy">📋 링크 복사</button>' +
+      '<a class="btn ghost sm" href="' + esc(familyLinkOf(f)) + '" target="_blank" rel="noopener">열어 보기</a>' +
+      '<button class="btn ghost sm" data-act="family:refresh">최신 내용으로 갱신</button></div>' +
+      '<div class="syncstate" id="famState">' + esc(when ? '가족 공유 중 · ' + when + ' 갱신 · 링크를 아는 사람은 누구나 볼 수 있습니다.' : '가족 공유 중') + '</div>' +
+      '<div class="shareoff"><button class="btn danger sm" data-act="family:off">가족 공유 끄기 (링크 무효화)</button></div>';
+  } else {
+    body = '<p class="sharelead">' + lead + '</p>' +
+      '<div class="notice blue"><div>켜면 <b>24자 가족 키</b>가 만들어지고, 지금까지의 여행 <b>' + ST.trips.length + '개</b>가 모두 담깁니다. 링크는 클립보드로 바로 복사됩니다.</div></div>' +
+      '<div class="shareacts" style="margin-top:12px"><button class="btn primary" data-act="family:on">👨‍👩‍👧‍👦 가족 공유 켜기</button></div>' +
+      '<div class="syncstate" id="famState"></div>';
+  }
+  openLayer('<div class="mask" data-mask><div class="modal" style="max-width:540px"><div class="mhead"><h3>👨‍👩‍👧‍👦 가족 전체 공유</h3><button class="iconbtn ghost" data-act="modal:close">✕</button></div>' +
+    '<div class="mbody">' + body + '</div>' +
+    '<div class="mfoot"><div class="spacer"></div><button class="btn ghost" data-act="modal:close">닫기</button></div></div></div>');
+  const inp = $('#famLink');
+  if (inp) setTimeout(() => { try { inp.focus(); inp.setSelectionRange(0, inp.value.length); } catch (e) { } }, 80);
+}
+
 /* ---------------- events ---------------- */
 function act(name, el, e) {
   const t = currentTrip();
@@ -1177,6 +1500,47 @@ function act(name, el, e) {
     case 'confirm:ok': { const fn = UI.confirmFn; UI.confirmFn = null; closeModal(); if (fn) fn(); break; }
     /* --- settings --- */
     case 'settings:open': settingsModal(); break;
+    /* --- 👨‍👩‍👧‍👦 가족 전체 공유 --- */
+    case 'family:open': familyModal(); break;
+    case 'family:on': {
+      setFamState('', '가족 공유를 켜는 중…');
+      familyTurnOn().then(f => {
+        familyModal();
+        copyText(familyLinkOf(f)).then(ok => {
+          toast(ok ? '가족 공유 링크를 만들었습니다 · 클립보드에 복사했어요' : '가족 공유를 켰습니다 — 링크 칸을 길게 눌러 복사해 주세요', { ms: 4400 });
+        });
+        if (window.TravelGallery) window.TravelGallery.refresh();
+      }).catch(e => setFamState('err', '켜지 못했습니다: ' + e.message));
+      break;
+    }
+    case 'family:refresh': {
+      setFamState('', '최신 내용으로 갱신하는 중…');
+      familyPush('manual').then(ok => {
+        if (!ok) { setFamState('err', '갱신하지 못했습니다 — R2 설정과 네트워크를 확인해 주세요'); return; }
+        const el = $('#famState');
+        if (el) { el.className = 'syncstate ok'; el.textContent = '최신 내용으로 갱신했습니다 · 여행 ' + ST.trips.length + '개'; }
+      });
+      break;
+    }
+    case 'family:copy': {
+      if (!ST.family) break;
+      copyText(familyLinkOf(ST.family)).then(ok => toast(ok ? '가족 공유 링크를 복사했습니다' : '복사하지 못했습니다 — 링크 칸을 길게 눌러 복사해 주세요', { ms: 3600 }));
+      break;
+    }
+    case 'family:off': {
+      confirmDialog('가족 공유 끄기', '이 링크로는 더 이상 볼 수 없습니다. 가족 화면에는 “공유가 끝났습니다”가 되고, 가족이 올린 사진은 내 갤러리에 남습니다.', '가족 공유 끄기', () => {
+        familyRemove().then(() => { toast('가족 공유를 꾼습니다'); familyModal(); })
+          .catch(e => toast('공유를 끄지 못했습니다: ' + e.message, { ms: 4200 }));
+      }, true);
+      break;
+    }
+    /* --- 👨‍👩‍👧‍👦 가족 화면 --- */
+    case 'fam:year': UI.year = Number(el.dataset.y); renderYearbar(); renderFamilyHome(); break;
+    case 'fam:trip': { UI.view = 'trip'; UI.tripId = el.dataset.id; UI.tab = 'schedule'; renderAll(); famRefreshIfStale(); break; }
+    case 'fam:home': UI.view = 'home'; UI.tripId = null; renderAll(); break;
+    case 'fam:reload': familyLoad(false); break;
+    case 'fam:retry': FAM.error = ''; familyLoad(false); break;
+    case 'fam:install': installApp(); break;
     /* --- 🔗 가족 공유 링크 --- */
     case 'share:open': shareModal(t || currentTrip()); break;
     case 'share:make':
@@ -1546,7 +1910,10 @@ function shareTripFrom(raw) {
     memo: i.memo || '', park: i.park || '', pack: Array.isArray(i.pack) ? i.pack : [],
   }));
   delete o.budget; delete o.spend; delete o.share; delete o.r2;
-  return normTrip(o);
+  const trip = normTrip(o);
+  /* 손님 화면에는 예산·집행 칸 자체가 없게 — 값이 비어 있어도 키를 남기지 않습니다 */
+  if (trip) (trip.items || []).forEach(i => { delete i.budget; delete i.spend; });
+  return trip;
 }
 async function shareLoad(silent) {
   if (!SHARE.worker) { shareError(SHARE.error || '공유 링크가 올바르지 않습니다.'); return; }
@@ -1573,6 +1940,80 @@ async function shareLoad(silent) {
   }
 }
 
+/* ---------------- 👨‍👩‍👧‍👦 가족 전체 공유 모드 (가족 링크로 열었을 때) ---------------- */
+function parseFamilyLink() {
+  let q = null;
+  try { q = new URLSearchParams(location.search); } catch (e) { q = null; }
+  const k = (q && (q.get('family') || '')).trim();
+  if (!k) return null;
+  return { key: k, w: (q.get('w') || '').trim().replace(/\/+$/, '') };
+}
+/* 홈 화면 아이콘으로 열어도 가족 모드가 유지되도록 — 기기에 가족 모드를 기억해 둡니다 */
+function savedFamily() {
+  try {
+    const o = JSON.parse(localStorage.getItem(LS_FAMILY) || 'null');
+    if (o && FAMILY_KEY_RE.test(String(o.key || ''))) return { key: String(o.key), w: String(o.w || '').replace(/\/+$/, '') };
+  } catch (e) { }
+  return null;
+}
+function setupFamilyPwa() {
+  try { const l = document.querySelector('link[rel="manifest"]'); if (l) l.href = './manifest.family.webmanifest'; } catch (e) { }
+}
+function enterFamily(key, w) {
+  FAM.key = String(key || '');
+  FAM.worker = String(w || '').replace(/\/+$/, '');
+  document.title = '여행 · 가족';
+  if (!FAMILY_KEY_RE.test(FAM.key)) { FAM.error = '가족 링크 주소가 올바르지 않습니다. 링크를 다시 받아 주세요.'; familyError(FAM.error); return; }
+  if (!/^https?:\/\//i.test(FAM.worker)) { FAM.error = '가족 링크에 사진 서버 주소가 없습니다. 여행을 만든 분께 새 링크를 받아 주세요.'; familyError(FAM.error); return; }
+  try { localStorage.setItem(LS_FAMILY, JSON.stringify({ key: FAM.key, w: FAM.worker, at: Date.now() })); } catch (e) { }
+  setupFamilyPwa();
+  familyLoad(false);
+}
+function familyShell(inner) {
+  $('#topbar').innerHTML = '<div class="appbar fam"><div class="brand">👨‍👩‍👧‍👦 <b>가족 여행</b></div><div class="spacer"></div>' + installBtnHtml() + '</div>';
+  paintInstallBtn();
+  const yb = $('#yearbar'); yb.innerHTML = ''; yb.style.display = 'none';
+  $('#view').innerHTML = inner;
+}
+function familySkeleton() {
+  familyShell('<div class="empty" style="margin-top:44px"><span class="big">👨‍👩‍👧‍👦</span><p>가족 여행을 불러오는 중…</p></div>');
+}
+function familyError(msg) {
+  familyShell('<div class="empty" style="margin-top:44px"><span class="big">👨‍👩‍👧‍👦</span><p>' + esc(msg) + '</p>' +
+    '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn primary" data-act="fam:retry">다시 시도</button></div></div>');
+}
+async function familyLoad(silent) {
+  if (!FAM.key) return;
+  if (!silent) familySkeleton();
+  try {
+    const r = await fetch(familyBase() + '/family/' + encodeURIComponent(FAM.key), { cache: 'no-store' });
+    let j = null; try { j = await r.json(); } catch (e) { j = null; }
+    if (r.status === 404) { familyError('가족 공유가 끝났거나 없는 링크입니다. 여행을 만든 분께 새 링크를 받아 주세요.'); return; }
+    if (!r.ok || !j || j.ok !== true) throw new Error((j && j.error) || ('HTTP ' + r.status));
+    const trips = (Array.isArray(j.trips) ? j.trips : []).map(shareTripFrom).filter(Boolean);
+    ST.trips = trips; ST.years = []; ST.updatedAt = 0; ST.shares = {}; ST.r2 = null; ST.family = null;
+    FAM.updatedAt = Number(j.updatedAt) || 0;
+    FAM.packingUpdatedAt = Number(j.packingUpdatedAt) || 0;
+    FAM.fetchedAt = Date.now();
+    FAM.loading = false;
+    if (!currentTrip()) { UI.view = 'home'; UI.tripId = null; }
+    const keep = UI.tab;
+    if (TABS.filter(([k]) => k !== 'settle').map(([k]) => k).indexOf(keep) < 0) UI.tab = 'schedule';
+    renderAll();
+    if (window.TravelGallery) window.TravelGallery.refresh();
+    if (silent) toast('최신 내용으로 새로 고쳤습니다');
+  } catch (e) {
+    if (silent) toast('새로 고치지 못했습니다: ' + e.message, { ms: 3600 });
+    else familyError('가족 여행을 불러오지 못했습니다: ' + e.message + ' — 잔시 뒤 다시 시도해 주세요.');
+  }
+}
+/* 여행을 열 때 오래된 자료면 조용히 한 번 더 받아 옵니다 */
+function famRefreshIfStale() {
+  if (!familyMode()) return;
+  if (Date.now() - (FAM.fetchedAt || 0) < 15000) return;
+  familyLoad(true).catch(() => { });
+}
+
 /* ---------------- boot ---------------- */
 function onResize() {
   const wasMobile = UI.mobile;
@@ -1580,26 +2021,37 @@ function onResize() {
   if (wasMobile !== UI.mobile && UI.view === 'trip') renderTripView();
 }
 function boot() {
+  UI.mobile = window.innerWidth < 820;
+  window.addEventListener('resize', onResize);
+  initInstall();
+  const famLink = parseFamilyLink();
+  loadLocal();
   if (initShare()) {
-    UI.mobile = window.innerWidth < 820;
-    window.addEventListener('resize', onResize);
     if (SHARE.error) shareError(SHARE.error); else shareLoad(false);
     return;
   }
-  loadLocal();
-  if (!UI.year) UI.year = new Date().getFullYear();
-  UI.mobile = window.innerWidth < 820;
-  if (!ST.trips.length && !localStorage.getItem(LS_KEY)) {
-    /* 아무 자료도 없는 첫 실행 — 빈 상태 그대로 */
+  /* ① 가족 링크로 열었을 때  ② 홈 화면 아이콘으로 열어 가족 모드가 기억되어 있을 때(관리자 토큰 없는 기기) */
+  if (famLink) { enterFamily(famLink.key, famLink.w); return; }
+  if (!SYNC.token) {
+    const sf = savedFamily();
+    if (sf) { enterFamily(sf.key, sf.w); return; }
   }
+  if (!UI.year) UI.year = new Date().getFullYear();
   renderAll();
-  window.addEventListener('resize', onResize);
   if (SYNC.url && SYNC.token && SYNC.auto) syncPull(true);
   else paintSyncDot();
   if (window.TravelGallery) window.TravelGallery.init();
+  /* 앱을 열 때 가족이 그사이 고친 준비물을 한 번 가져옵니다 */
+  if (ST.family && ST.family.key && familyBase()) {
+    setTimeout(() => {
+      familyPull().then(r => {
+        if (r && r.changed) { renderAll(); toast('가족이 고친 준비물을 가져왔습니다', { ms: 3800 }); }
+      }).catch(() => { });
+    }, 800);
+  }
 }
 document.addEventListener('DOMContentLoaded', boot);
 if (document.readyState !== 'loading') boot();
 
 /* 디버그용 (검증 스크립트에서 상태 확인) */
-window.__travel = { ST: ST, UI: UI, SYNC: SYNC, GAL: GAL, SHARE: SHARE, shareMode: shareMode, shareSnapshot: shareSnapshot, shareLinkOf: shareLinkOf, moneyVal: moneyVal, renderAll: renderAll, rerender: rerenderTrip, refTable: refTable, groupsOf: groupsOf, packNames: packNames };
+window.__travel = { ST: ST, UI: UI, SYNC: SYNC, GAL: GAL, SHARE: SHARE, FAM: FAM, INSTALL: INSTALL, shareMode: shareMode, familyMode: familyMode, shareSnapshot: shareSnapshot, shareLinkOf: shareLinkOf, familySnapshot: familySnapshot, familyLinkOf: familyLinkOf, moneyVal: moneyVal, renderAll: renderAll, rerender: rerenderTrip, refTable: refTable, groupsOf: groupsOf, packNames: packNames, familyLoad: familyLoad };
