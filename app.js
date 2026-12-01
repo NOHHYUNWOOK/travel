@@ -201,6 +201,7 @@ function toast(msg, opt) {
   el.className = 'toast';
   el.innerHTML = '<span>' + esc(msg) + '</span>' + (opt && opt.action ? '<button class="undo">' + esc(opt.action.label) + '</button>' : '');
   host.appendChild(el);
+  while (host.children.length > 3) host.removeChild(host.firstChild);
   let done = false;
   const close = () => { if (done) return; done = true; el.style.opacity = '0'; el.style.transform = 'translateY(6px)'; el.style.transition = 'all .18s'; setTimeout(() => el.remove(), 200); };
   if (opt && opt.action) $('.undo', el).addEventListener('click', () => { close(); opt.action.fn(); });
@@ -501,8 +502,8 @@ function tableHtml(t, variantIn) {
         const b = moneyVal(it.budget), s = moneyVal(it.spend);
         if (b != null) { sumB += b; hasMoney = true; }
         if (s != null) { sumS += s; hasMoney = true; }
-        h += '<td class="c-money">' + moneyInput(it, 'budget', '예산') + '</td>' +
-          '<td class="c-money">' + moneyInput(it, 'spend', '집행') + '</td>' +
+        h += '<td class="c-money">' + moneyInput(it, 'budget', '0') + '</td>' +
+          '<td class="c-money">' + moneyInput(it, 'spend', '0') + '</td>' +
           '<td class="c-money">' + diffSpan(d) + '</td>';
       }
       if (variant === 'schedule') {
@@ -542,6 +543,7 @@ function mobileDays(t, variantIn) {
         (readOnly ? '' : '<button class="adds" data-act="item:new" data-date="' + g.date + '" data-slot="' + s.slot + '">＋</button>') + '</div>';
       s.items.forEach(it => {
         let sub = '', mv = '';
+        if (variant === 'schedule' && !readOnly) sub = (it.memo || it.park) ? '<span class="sub">' + [(it.park ? '🅿️ ' + esc(it.park) : ''), esc(it.memo)].filter(Boolean).join(' · ') + '</span>' : '';
         if (variant === 'memo') mv = it.memo ? esc(it.memo) : '<span style="color:#c6d3e2">메모</span>';
         else if (variant === 'park') mv = parkChip(it);
         else if (variant === 'packing') mv = it.pack && it.pack.length ? '<div class="pchips">' + it.pack.map(n => '<button class="pchip' + (chk[n] ? ' done' : '') + '" data-act="pack:toggle" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div>' : '<span style="color:#c6d3e2">—</span>';

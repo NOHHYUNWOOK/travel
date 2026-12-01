@@ -163,8 +163,8 @@
     if (!G.cache[t.id] && !G.loading[t.id]) load(t.id);
     const photos = G.cache[t.id] || [];
     const notice = on()
-      ? '<div class="notice blue">☁️ <div>Cloudflare R2에 저장합니다 — 폰·PC 어디서나 같은 사진을 봅니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
-      : '<div class="notice">📱 <div><b>R2 Worker가 아직 설정되지 않아</b> 지금 올리는 사진은 이 기기(브라우저)에만 저장됩니다. 설정(⚙️)에서 Worker 주소와 토큰을 넣으면 폰·PC에서 함께 볼 수 있어요.</div></div>';
+      ? '<div class="notice blue"><div>☁ Cloudflare R2에 저장 — 폰·PC 어디서나 같은 사진. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
+      : '<div class="notice"><div><b>R2 미설정</b> — 지금 올리는 사진은 <b>이 기기에만</b> 저장됩니다. ⚙ 설정에서 Worker 주소·토큰을 넣으면 폰·PC에서 함께 봅니다.</div></div>';
     const grid = photos.length ? '<div class="grid3">' + photos.map(p => {
       const vid = isVideo(p);
       const thumb = vid
@@ -176,7 +176,7 @@
     }).join('') + '</div>'
       : '<div class="empty" style="margin:12px"><span class="big">📷</span><p>' + (G.loading[t.id] ? '사진을 불러오는 중…' : '아직 사진이 없습니다.<br>여행 중 찍은 사진·영상을 올려 보세요.') + '</p>' +
       '<button class="btn primary" data-act="gal:pick">＋ 사진 올리기</button></div>';
-    return '<div class="toolbar"><div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' + esc2(G.status || (photos.length + '장')) + '</span></div>' +
+    return '<div class="toolbar"><div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' + esc2(G.status || ('사진 ' + photos.length + '장')) + '</span></div>' +
       '<button class="btn ghost sm" data-act="settings:open">⚙️ R2 설정</button>' +
       '<button class="btn primary sm" data-act="gal:pick">＋ 사진·영상</button></div>' +
       '<div class="tabbody"><div class="card gal">' + notice + grid + '</div>' +
