@@ -782,6 +782,14 @@ function setGalState(cls, msg) {
   if (!st) return;
   st.className = 'syncstate' + (cls ? ' ' + cls : '');
   st.textContent = String(msg == null ? '' : msg);
+  /* 모달이 길어 결과가 화면 아래로 밀릴 수 있으니 보이는 자리까지 살짝 올려 줍니다 */
+  try {
+    const box = st.closest('.mbody');
+    if (box) {
+      const r = st.getBoundingClientRect(), c = box.getBoundingClientRect();
+      if (r.bottom > c.bottom - 6) box.scrollTop += (r.bottom - c.bottom) + 10;
+    }
+  } catch (e) { }
 }
 function galStateText() {
   if (!GAL.url) return 'Worker 주소·토큰을 넣고 「연결 테스트」를 누르면 결과가 여기에 남습니다.';
