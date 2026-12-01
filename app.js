@@ -538,7 +538,6 @@ function mobileDays(t, variantIn) {
     g.slots.forEach(s => {
       h += '<div class="mslot-h"><span>' + s.slot + '</span><span class="ln"></span>' +
         (readOnly ? '' : '<button class="adds" data-act="item:new" data-date="' + g.date + '" data-slot="' + s.slot + '">＋</button>') + '</div>';
-      if (!s.items.length) h += '<div class="mrow emptyrow"><span></span><div class="mt" style="font-weight:600;font-size:13px">' + (readOnly ? '—' : '＋ 버튼으로 항목 추가') + '</div><div class="mv"></div></div>';
       s.items.forEach(it => {
         let sub = '', mv = '';
         if (variant === 'memo') mv = it.memo ? esc(it.memo) : '<span style="color:#c6d3e2">메모</span>';
@@ -548,7 +547,7 @@ function mobileDays(t, variantIn) {
           const b = moneyVal(it.budget), s2 = moneyVal(it.spend);
           sub = '<span class="sub">예산 ' + fmtWon(b) + ' · 집행 ' + fmtWon(s2) + '</span>';
           mv = diffSpan(diffOf(it));
-        } else mv = readOnly ? '' : '<div class="acts2"><button class="rb" data-act="item:edit" data-id="' + it.id + '" aria-label="수정">✎</button></div>';
+        } else mv = readOnly ? '' : '<span style="color:#c6d3e2;font-size:16px">›</span>';
         h += '<div class="mrow"' + (readOnly ? '' : ' data-act="item:edit" data-id="' + it.id + '"') + '>' + badge(it.kind) +
           '<div class="mt">' + esc(it.title) + sub + '</div>' +
           '<div class="mv">' + mv + '</div></div>';
