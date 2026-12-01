@@ -8,6 +8,9 @@
   const G = { cache: {}, loading: {}, urls: {}, status: '', viewer: null, pending: 0 };
 
   function cfg() { return T().GAL; }
+  /* 🔗 가족 공유 링크로 열었을 때 — 토큰 없이 shareId 로만 오갑니다 */
+  function shared() { const S = T().SHARE; return !!(S && S.id && S.worker); }
+  function sid() { return T().SHARE.id; }
   function trip() { const s = T(); return s.ST.trips.find(t => t.id === s.UI.tripId) || null; }
   function esc2(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   function toast(msg, opt) {
@@ -18,9 +21,25 @@
     host.appendChild(el);
     setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .2s'; setTimeout(() => el.remove(), 220); }, (opt && opt.ms) || 3000);
   }
-  function base() { return String(cfg().url || '').replace(/\/+$/, ''); }
+  function base() {
+    const S = T().SHARE;
+    return String((S && S.id && S.worker) ? S.worker : (cfg().url || '')).replace(/\/+$/, '');
+  }
   function on() { return !!base(); }
-  function fileUrl(key) { return base() + '/file/' + key.split('/').map(encodeURIComponent).join('/') + '?token=' + encodeURIComponent(cfg().token || ''); }
+  function encKey(key) { return String(key).split('/').map(encodeURIComponent).join('/'); }
+  function listUrl(tripId) {
+    return shared() ? base() + '/share/' + encodeURIComponent(sid()) + '/list'
+      : base() + '/list?trip=' + encodeURIComponent(tripId);
+  }
+  function uploadUrl(tripId, name) {
+    return shared() ? base() + '/share/' + encodeURIComponent(sid()) + '/upload?name=' + encodeURIComponent(name)
+      : base() + '/upload?trip=' + encodeURIComponent(tripId) + '&name=' + encodeURIComponent(name);
+  }
+  function fileUrl(key) {
+    return shared() ? base() + '/sharesub/' + encodeURIComponent(sid()) + '/file/' + encKey(key)
+      : base() + '/file/' + encKey(key) + '?token=' + encodeURIComponent(cfg().token || '');
+  }
+  function authHeaders() { return shared() ? {} : { Authorization: 'Bearer ' + (cfg().token || '') }; }
   function isVideo(p) { return /^video\//.test(p.type || '') || /\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(p.name || ''); }
   function fmtSize(n) { if (!n) return ''; return n > 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB'; }
 
@@ -62,7 +81,7 @@
     G.loading[tripId] = true;
     try {
       if (on()) {
-        const r = await fetch(base() + '/list?trip=' + encodeURIComponent(tripId), { headers: { Authorization: 'Bearer ' + (cfg().token || '') }, cache: 'no-store' });
+        const r = await fetch(listUrl(tripId), { headers: authHeaders(), cache: 'no-store' });
         if (!r.ok) throw new Error('목록을 읽지 못했습니다 (HTTP ' + r.status + ')');
         const j = await r.json();
         G.cache[tripId] = (j.items || []).map(x => ({ id: x.key, key: x.key, name: x.name || String(x.key).split('/').pop(), size: x.size, type: x.type, created: x.uploaded || 0, src: fileUrl(x.key) }));
@@ -138,8 +157,8 @@
           name = name.replace(/\.[^.]+$/, '') + '.' + c.ext;
         }
         if (on()) {
-          const r = await fetch(base() + '/upload?trip=' + encodeURIComponent(t.id) + '&name=' + encodeURIComponent(name), {
-            method: 'POST', headers: { Authorization: 'Bearer ' + (cfg().token || ''), 'Content-Type': blob.type || 'application/octet-stream' }, body: blob,
+          const r = await fetch(uploadUrl(t.id, name), {
+            method: 'POST', headers: Object.assign(authHeaders(), { 'Content-Type': blob.type || 'application/octet-stream' }), body: blob,
           });
           if (!r.ok) throw new Error('HTTP ' + r.status);
         } else {
@@ -161,9 +180,12 @@
   /* ---------------- 탭 HTML ---------------- */
   function tabHtml(t) {
     if (!G.cache[t.id] && !G.loading[t.id]) load(t.id);
+    const sh = shared();
     const photos = G.cache[t.id] || [];
     const notice = on()
-      ? '<div class="notice blue"><div>☁ Cloudflare R2에 저장 — 폰·PC 어디서나 같은 사진. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
+      ? (sh
+        ? '<div class="notice blue"><div>🔗 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
+        : '<div class="notice blue"><div>☁ Cloudflare R2에 저장 — 폰·PC 어디서나 같은 사진. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>')
       : '<div class="notice"><div><b>R2 미설정</b> — 지금 올리는 사진은 <b>이 기기에만</b> 저장됩니다. ⚙ 설정에서 Worker 주소·토큰을 넣으면 폰·PC에서 함께 봅니다.</div></div>';
     const grid = photos.length ? '<div class="grid3">' + photos.map(p => {
       const vid = isVideo(p);
@@ -172,12 +194,12 @@
         : '<img src="' + esc2(p.src) + '" loading="lazy" alt="' + esc2(p.name || '') + '">';
       return '<div class="ph" data-act="gal:view" data-id="' + esc2(p.id) + '">' + thumb +
         (vid ? '<span class="vb">▶ 동영상</span>' : '') +
-        '<button class="del" data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">✕</button></div>';
+        (sh ? '' : '<button class="del" data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">✕</button>') + '</div>';
     }).join('') + '</div>'
-      : '<div class="empty" style="margin:12px"><span class="big">📷</span><p>' + (G.loading[t.id] ? '사진을 불러오는 중…' : '아직 사진이 없습니다.<br>여행 중 찍은 사진·영상을 올려 보세요.') + '</p>' +
+      : '<div class="empty" style="margin:12px"><span class="big">📷</span><p>' + (G.loading[t.id] ? '사진을 불러오는 중…' : (sh ? '아직 사진이 없습니다.<br>가족이 찍은 사진·영상을 여기서 바로 올려 보세요.' : '아직 사진이 없습니다.<br>여행 중 찍은 사진·영상을 올려 보세요.')) + '</p>' +
       '<button class="btn primary" data-act="gal:pick">＋ 사진 올리기</button></div>';
     return '<div class="toolbar"><div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' + esc2(G.status || ('사진 ' + photos.length + '장')) + '</span></div>' +
-      '<button class="btn ghost sm" data-act="settings:open">⚙️ R2 설정</button>' +
+      (sh ? '' : '<button class="btn ghost sm" data-act="settings:open">⚙️ R2 설정</button>') +
       '<button class="btn primary sm" data-act="gal:pick">＋ 사진·영상</button></div>' +
       '<div class="tabbody"><div class="card gal">' + notice + grid + '</div>' +
       '<input type="file" id="galFile" accept="image/*,video/*" multiple hidden>' +
@@ -207,7 +229,7 @@
     document.getElementById('layer').innerHTML =
       '<div class="viewer"><div class="vtop"><span>' + (v.idx + 1) + ' / ' + photos.length + '</span>' +
       '<span style="opacity:.6">' + esc2(fmtSize(p.size)) + '</span><span class="spacer"></span>' +
-      '<button data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">🗑</button>' +
+      (shared() ? '' : '<button data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">🗑</button>') +
       '<button data-act="gal:close" aria-label="닫기">✕</button></div>' +
       '<div class="vbody">' + body + '</div>' +
       '<div class="vnav"><button data-act="gal:prev"' + (v.idx <= 0 ? ' disabled' : '') + '>← 이전</button>' +
@@ -224,6 +246,7 @@
   }
 
   async function delPhoto(t, id) {
+    if (shared()) { toast('공유 링크에서는 사진을 지울 수 없습니다'); return; }
     const photos = G.cache[t.id] || [];
     const p = photos.find(x => x.id === id);
     if (!p) return;

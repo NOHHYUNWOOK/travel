@@ -51,17 +51,48 @@ wrangler secret put ALLOWED_ORIGIN   # https://nohhyunwook.github.io
 
 ## 4. API
 
+### 앱 본체(노현욱 님) — `Authorization: Bearer <UPLOAD_TOKEN>` 필요
+
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/health` | `{ ok:true, bucket:true, auth:true }` |
+| GET | `/health` | `{ ok:true, bucket:true, auth:true, share:true }` |
 | GET | `/list?trip=<여행ID>` | `{ ok:true, items:[{key,name,size,type,uploaded}] }` |
 | POST | `/upload?trip=<여행ID>&name=<파일명>` | body=파일 원본, `Content-Type` 그대로 |
 | GET | `/file/<key>?token=<토큰>` | 파일 스트리밍(이미지 `<img>` 용) |
 | DELETE | `/object?key=<key>` | 삭제 |
 
+### 가족 공유 링크 — 토큰 없이 `shareId` 만으로 (삭제 불가)
+
+| 메서드 | 경로 | 인증 | 설명 |
+|---|---|---|---|
+| POST | `/share/create` | 관리자 | body `{ shareId, tripSnapshot }` → `shares/<shareId>.json` 저장(정산·토큰 제거) |
+| DELETE | `/share/<shareId>` | 관리자 | 공유 회수(링크 즉시 무효) |
+| GET | `/share/<shareId>` | 불필요 | `{ ok:true, tripId, updatedAt, packingUpdatedAt, trip }` |
+| GET | `/share/<shareId>/list` | 불필요 | 그 여행 폴더(`trips/<tripId>/`)의 사진 목록 |
+| POST | `/share/<shareId>/upload?name=<파일명>` | 불필요 | 사진·영상만 그 여행 폴더로 업로드 |
+| POST | `/share/<shareId>/packing` | 불필요 | 가족이 고친 준비물 반영 `{ items:[{id,pack}], packExtra, packCheck }` |
+| GET | `/sharesub/<shareId>/file/<key>` | 불필요 | 파일 — `<key>` 가 `trips/<tripId>/` 로 시작할 때만 |
+
+- 공유 목록에 **삭제 엔드포인트가 없습니다**. 사진 삭제는 관리자 `/object` 만.
+- `/packing` 은 **준비물 필드만** 손댑니다. 기존 준비물은 지워지지 않고 **합집합**으로 더해지며, 일정·메모·제목·예산은 그대로입니다.
+- 공유 스냅샷은 만들 때(`/share/create`)와 저장할 때 모두 `budget`·`spend`·토큰류를 제거합니다.
+- 공유 키는 24자 이상 난수(`A-Za-z0-9_-`)만 받습니다.
+
+### 공통
 - 인증: `Authorization: Bearer <UPLOAD_TOKEN>` — `/file` 은 `<img>` 때문에 쿼리 토큰도 허용합니다.
 - 업로드 최대 크기: 기본 200MB (`MAX_BYTES` 로 조정). 영상은 압축하지 않고 그대로 올립니다.
 - 모든 응답에 CORS 헤더를 붙이며, `ALLOWED_ORIGIN` 으로 출처를 제한합니다.
+
+## 4-1. 이미 배포한 Worker를 새 버전으로 올리기 (가족 공유)
+
+공유 링크 기능은 Worker 코드가 새 버전이어야 동작합니다. **기존 설정(R2 버킷·UPLOAD_TOKEN·ALLOWED_ORIGIN)은 그대로** 두고 코드만 바꿉니다.
+
+1. Cloudflare 대시보드 → **Workers & Pages → `travel-r2` → Edit code**
+2. `worker/travel-r2-worker.js` 전체를 복사해 붙여넣고 **Deploy**
+   - 저장소 원본: https://github.com/NOHHYUNWOOK/travel/blob/main/worker/travel-r2-worker.js
+3. 앱 ⚙️ 설정 → **연결 테스트** 로 확인하고, 여행에서 **🔗 → 공유 링크 만들기**
+
+> `wrangler` 를 쓰신다면: `wrangler deploy worker/travel-r2-worker.js --name travel-r2 --compatibility-date=2024-11-01`
 
 ## 5. 앱이 사진을 넣는 방식
 
@@ -69,5 +100,6 @@ wrangler secret put ALLOWED_ORIGIN   # https://nohhyunwook.github.io
 2. `POST /upload` 로 올립니다.
 3. 목록은 `GET /list` 로 받아 썸네일로 보여주고, 크게 볼 때 `GET /file` 을 씁니다.
 4. 삭제는 `DELETE /object`.
+5. 가족 공유 링크로 연 기기는 `GET /share/<shareId>/list` · `POST /share/<shareId>/upload` · `GET /sharesub/...` 로 같은 폴더를 읽고 씁니다(토큰 없이, 삭제는 불가).
 
 Worker를 설정하지 않으면 앱은 사진을 **브라우저(IndexedDB)** 에만 저장합니다(그 기기에서만 보임).
