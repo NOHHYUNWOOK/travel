@@ -92,10 +92,11 @@ function editMode() { return lockOpen(UI.tab); }                 /* 지금 보�
 function tabLocked(tab) { const k = tab || UI.tab; return (k in LOCKS) ? !lockOpen(k) : false; }
 function resetLocks() { Object.keys(LOCKS).forEach(k => LOCKS[k] = false); }
 function lockToast(tab) { toast('🔒 ' + (TABNAME[tab || UI.tab] || '') + ' 잠금 상태입니다 — 위 자물쇠(🔒)를 눌러 편집 모드로 바꿔 주세요', { ms: 3600 }); }
-/* 툴바에 놓는 탭 자물쇠 버튼 */
+/* 툴바에 놓는 탭 자물쇠 버튼 — 글자 없이 자물쇠 아이콘만(잠금 🔒 / 열림 🔓) */
 function lockBtn() {
   const on = editMode();
-  return '<button class="lockbtn' + (on ? ' on' : '') + '" data-act="tab:lock" aria-label="' + (on ? '잠그기' : '편집 잠금 풀기') + '" title="' + (on ? '편집 중 — 누르면 잠깁니다' : '잠금 — 누르면 이 탭을 편집할 수 있습니다') + '">' + (on ? '🔓 편집 중' : '🔒 잠금') + '</button>';
+  const name = TABNAME[UI.tab] || '';
+  return '<button class="lockbtn' + (on ? ' on' : '') + '" data-act="tab:lock" aria-label="' + (on ? name + ' 잠그기' : name + ' 편집 잠금 풀기') + '" title="' + (on ? '편집 중 — 누르면 잠깁니다' : '잠금 — 누르면 이 탭을 편집할 수 있습니다') + '">' + (on ? '🔓' : '🔒') + '</button>';
 }
 const SYNC = { url: DATA_URL_DEFAULT, token: '', auto: true, lastSync: 0, lastMsg: '', sha: null, state: '', pushing: false, needPush: false };
 const GAL = { url: '', token: '' };
@@ -1016,12 +1017,13 @@ function tabContent(t) {
     case 'settle': return shareMode() ? '' : settleTab(t);
     case 'gallery': return galleryTab(t);
     default: return '<div class="toolbar"><div class="grow"><span class="lbl">' + (t.items.length ? '항목 ' + t.items.length + '개' : '아직 항목이 없습니다') + '</span></div>' +
-      (shareMode() ? '<span class="tagro">🔒 보기 전용</span>' : lockBtn() + '<button class="btn primary sm" data-act="item:new"' + (editMode() ? '' : ' disabled') + '>＋ 항목 추가</button>') + '</div><div class="tabbody">' + grid(t, 'schedule') + '</div>';
+      (shareMode() ? '<span class="tagro">🔒 보기 전용</span>' : lockBtn() + (editMode() ? '<button class="btn primary sm" data-act="item:new">＋ 일정 추가</button>' : '')) + '</div><div class="tabbody">' + grid(t, 'schedule') + '</div>';
   }
 }
+/* 주차 탭 같은 안내 줄 — 항목 추가는 일정 탭에서만 하므로 자물쇠만 놓습니다 */
 function toolbarText(t, msg) {
   return '<div class="toolbar"><div class="grow"><span class="lbl" style="font-weight:500">' + esc(msg) + '</span></div>' +
-    (shareMode() ? '' : lockBtn() + '<button class="btn primary sm" data-act="item:new"' + (editMode() ? '' : ' disabled') + '>＋ 항목 추가</button>') + '</div>';
+    (shareMode() ? '' : lockBtn()) + '</div>';
 }
 
 /* ---------------- table ---------------- */
@@ -1125,8 +1127,8 @@ function tableHtml(t, variantIn) {
   const readOnly = variantIn === 'ref' || shareMode();
   const variant = variantIn === 'ref' ? 'schedule' : variantIn;
   const editOn = editMode();
-  /* 행 편집 버튼 — 일정 탭은 편집 모드(🔓)일 때만 열 자체를 만들고, 주차 탭은 잠금이면 비활성으로 둡니다 */
-  const showActs = (variant === 'schedule' || variant === 'park') && !readOnly && (variant !== 'schedule' || editOn);
+  /* 행 편집 버튼 — 일정·주차 탭 모두 편집 모드(🔓)일 때만 관리 열을 만들고, 잠금이면 열 자체를 숨깁니다 */
+  const showActs = (variant === 'schedule' || variant === 'park') && !readOnly && editOn;
   const groups = groupsOf(t);
   const cols = COLS[variant] || [];
   const heads = [{ key: 'date', label: '일정', cls: 'c-date', span: 2 },
@@ -1153,8 +1155,9 @@ function tableHtml(t, variantIn) {
       if (idx === 0) h += '<td class="datecell" rowspan="' + rows.length + '">' + dNum(g.date) + '<span class="dw">(' + dDayName(g.date) + ')</span></td>';
       if (idx === 0 || rows[idx - 1].slot !== r.slot) h += '<td class="slotcell" rowspan="' + spans[r.slot] + '">' + r.slot + '</td>';
       if (!r.item) {
+        const canAdd = !readOnly && editOn && variant !== 'park';   /* 항목 추가는 일정 탭에서만 */
         h += '<td class="c-kind"></td><td class="tcell" colspan="' + (1 + cols.length + (showActs ? 1 : 0)) + '">' +
-          (readOnly ? '<span class="addslot">—</span>' : editOn ? '<button class="addslot" data-act="item:new" data-date="' + g.date + '" data-slot="' + r.slot + '">＋ ' + r.slot + ' 항목 추가</button>' : '<span class="addslot off">—</span>') + '</td>';
+          (canAdd ? '<button class="addslot" data-act="item:new" data-date="' + g.date + '" data-slot="' + r.slot + '">＋ ' + r.slot + ' 항목 추가</button>' : '<span class="addslot off">—</span>') + '</td>';
         return;
       }
       const it = r.item;
@@ -1182,16 +1185,14 @@ function tableHtml(t, variantIn) {
       }
       if (showActs) {
         if (variant === 'park') {
-          /* 주차 탭 — 편집 버튼 하나만(삭제는 편집 창에서), 잠금 상태면 비활성 */
-          h += '<td class="c-act"><div class="rowacts edt' + (editOn ? '' : ' locked') + '">' +
-            '<button class="ebtn" data-act="item:edit" data-id="' + it.id + '"' + (editOn ? '' : ' disabled') +
-            ' title="' + (editOn ? '주차 정보 수정·삭제' : '🔒 잠금 상태 — 자물쇠를 풀면 편집할 수 있습니다') + '">✎ 편집</button></div></td>';
+          /* 주차 탭 — 편집 버튼 하나만(삭제는 편집 창에서), 잠금 상태에서는 이 열 자체가 없음 */
+          h += '<td class="c-act"><div class="rowacts edt">' +
+            '<button class="ebtn" data-act="item:edit" data-id="' + it.id + '" title="주차 정보 수정·삭제">✎ 편집</button></div></td>';
         } else {
           /* 일정 탭 — 편집 버튼 하나만. 순서는 행을 끌어서, 삭제는 편집 창에서 */
-          h += '<td class="c-act"><div class="rowacts edt' + (editOn ? '' : ' locked') + '">' +
-            (editOn ? '<span class="rdrag" data-drag="' + it.id + '" role="button" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기">⠿</span>' : '') +
-            '<button class="ebtn" data-act="item:edit" data-id="' + it.id + '"' + (editOn ? '' : ' disabled') +
-            ' title="' + (editOn ? '항목 수정·삭제' : '🔒 잠금 상태 — 자물쇠를 풀면 편집할 수 있습니다') + '">✎ 편집</button></div></td>';
+          h += '<td class="c-act"><div class="rowacts edt">' +
+            '<span class="rdrag" data-drag="' + it.id + '" role="button" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기">⠿</span>' +
+            '<button class="ebtn" data-act="item:edit" data-id="' + it.id + '" title="항목 수정·삭제">✎ 편집</button></div></td>';
         }
       }
       h += '</tr>';
@@ -1204,8 +1205,10 @@ function tableHtml(t, variantIn) {
       '<td class="c-money">' + fmtWon(sumB) + '</td><td class="c-money">' + fmtWon(sumS) + '</td>' +
       '<td class="c-money">' + (hasMoney ? diffSpan(total) : '–') + '</td></tr></tfoot>';
   } else if (variant === 'park') {
-    h += '<tfoot><tr><td colspan="4" style="text-align:right;color:#475569">주차요금 합계</td>' +
-      '<td class="c-parkfee">' + (hasP ? '<span class="money">' + fmtWon(sumP) + '</span>' : '<span style="color:#a8b4c4">–</span>') + '</td></tr></tfoot>';
+    /* 주차요금 합계 — 주차장 칸까지 묶고, 관리 열이 있으면 빈 칸 하나 더 */
+    h += '<tfoot><tr><td colspan="5" style="text-align:right;color:#475569">주차요금 합계</td>' +
+      '<td class="c-parkfee">' + (hasP ? '<span class="money">' + fmtWon(sumP) + '</span>' : '<span style="color:#a8b4c4">–</span>') + '</td>' +
+      (showActs ? '<td class="c-act"></td>' : '') + '</tr></tfoot>';
   }
   h += '</table></div>' + (readOnly ? '' : '<p class="hint" style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">' + tableHint(variant, editOn) + '</p>');
   return h;
@@ -1287,8 +1290,7 @@ function mobileParkDays(t) {
     const cnt = g.slots.reduce((n, s) => n + s.items.length, 0);
     let h = '<div class="mday"><div class="mdate">' + dNum(g.date) + ' <span class="dw">(' + dDayName(g.date) + ')</span><span class="spacer"></span><span class="cnt">' + cnt + '개</span></div>';
     g.slots.forEach(s => {
-      h += '<div class="mslot-h"><span>' + s.slot + '</span><span class="ln"></span>' +
-        (readOnly || !editOn ? '' : '<button class="adds" data-act="item:new" data-date="' + g.date + '" data-slot="' + s.slot + '">＋</button>') + '</div>';
+      h += '<div class="mslot-h"><span>' + s.slot + '</span><span class="ln"></span></div>';
       if (!s.items.length) { h += '<div class="mpk none"><span class="lb">주차</span><span style="color:#c6d3e2">—</span></div>'; return; }
       s.items.forEach(it => {
         const fv = moneyVal(it.parkFee);
@@ -1296,8 +1298,8 @@ function mobileParkDays(t) {
         h += '<div class="mpk"><div class="mpk-h">' + badge(it.kind) +
           '<span class="t">' + esc(it.title) + '</span>' +
           (it.memo ? '<span class="m">' + esc(it.memo) + '</span>' : '') +
-          (readOnly ? '' : '<span class="mpk-acts">' +
-            '<button class="ebtn sm" data-act="item:edit" data-id="' + it.id + '"' + (editOn ? '' : ' disabled') + '>✎ 편집</button></span>') + '</div>' +
+          (readOnly || !editOn ? '' : '<span class="mpk-acts">' +
+            '<button class="ebtn sm" data-act="item:edit" data-id="' + it.id + '">✎ 편집</button></span>') + '</div>' +
           '<div class="mpk-f"><span class="lb">주차장</span>' + (readOnly || !editOn ? parkLink(it) : parkEditor(it)) + '</div>' +
           '<div class="mpk-f"><span class="lb">주차요금</span><span class="amtwrap">' + (readOnly || !editOn ? parkFeeText(it) : moneyInput(it, 'parkFee', '–')) + '</span></div></div>';
       });
