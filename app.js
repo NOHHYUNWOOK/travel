@@ -1,7 +1,8 @@
 'use strict';
 /* =========================================================================
    여행(Travel) — 노현욱 님의 여행 노트
-   · 연도별 여행 목록 → 여행 상세(📅 일정 · 📝 메모 · 🅿️ 주차 · 🎒 준비물 · 🔒 정산 · 📷 갤러리)
+   · 연도별 여행 목록 → 여행 상세(📅 일정 · 🅿️ 주차 · 🎒 준비물 · 📷 갤러리 · 🔒 정산)
+   · 메모는 따로 탭을 두지 않고 📅 일정 탭 항목 아래에 함께 보입니다.
    · 자료: 이 브라우저(localStorage) + GitHub 비공개 저장소(NOHHYUNWOOK/travel-data) 동기화
    · 사진: Cloudflare R2 Worker(worker/travel-r2-worker.js) — 미설정 시 이 기기(IndexedDB)에만
    ========================================================================= */
@@ -936,7 +937,7 @@ function renderFamilyHome() {
   const when = FAM.updatedAt ? new Date(FAM.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   const head = '<div class="famhead"><div class="fht"><span class="big">👨‍👩‍👧‍👦</span><div><div class="ttl">우리 가족 여행</div>' +
     '<div class="sub">지난 여행부터 앞으로 추가되는 여행까지 자동으로 보여요</div></div></div>' +
-    '<p class="hint">일정·메모·주차는 보기만, <b>준비물 체크·추가</b>와 <b>사진 올리기</b>는 가족 모두 함께 할 수 있습니다. 정산은 보이지 않습니다.</p>' +
+    '<p class="hint">일정(메모 포함)·주차는 보기만, <b>준비물 체크·추가</b>와 <b>사진 올리기</b>는 가족 모두 함께 할 수 있습니다. 정산은 보이지 않습니다.</p>' +
     '<div class="famact">' + (INSTALL.installed ? '<span class="tagro">📱 홈 화면 앱으로 열고 있습니다</span>' : '<button class="btn primary sm" data-act="fam:install">📲 앱으로 설치하기</button>') +
     '<button class="btn ghost sm" data-act="fam:reload">🔄 새로고침</button></div></div>';
   $('#view').innerHTML = head +
@@ -988,7 +989,8 @@ function installApp() {
 }
 
 /* ---------------- trip view ---------------- */
-const TABS = [['schedule', '📅 일정'], ['memo', '📝 메모'], ['park', '🅿️ 주차'], ['packing', '🎒 준비물'], ['settle', '🔒 정산'], ['gallery', '📷 갤러리']];
+/* 📝 메모 탭은 없앴습니다 — 메모는 📅 일정 탭에 항목 아래로 함께 보입니다. 🔒 정산은 맨 오른쪽 끝. */
+const TABS = [['schedule', '📅 일정'], ['park', '🅿️ 주차'], ['packing', '🎒 준비물'], ['gallery', '📷 갤러리'], ['settle', '🔒 정산']];
 function shareBar() {
   if (familyMode()) {
     const when = FAM.updatedAt ? ' · ' + new Date(FAM.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 갱신' : '';
@@ -1098,7 +1100,7 @@ function packChips(t, it) {
   const ro = shareMode(), locked = !ro && tabLocked('packing');
   if (!it.pack || !it.pack.length) return (ro || locked) ? '<span style="color:#c6d3e2">—</span>' : '<span class="addslot" data-act="item:edit" data-id="' + it.id + '">＋ 준비물</span>';
   const chk = packChecks(t);
-  if (locked) return '<div class="pchips locked">' + it.pack.map(n => '<span class="pchip' + (chk[n] ? ' done' : '') + '">' + esc(n) + '</span>').join('') + '</div>';
+  /* 체크는 잠금 상태에서도 — 추가(＋ 준비물)만 편집 모드에서 */
   return '<div class="pchips">' + it.pack.map(n => '<button class="pchip' + (chk[n] ? ' done' : '') + '" data-act="' + (ro ? 'share:pack' : 'pack:toggle') + '" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div>';
 }
 function moneyInput(it, f, ph) {
@@ -1123,7 +1125,8 @@ function tableHtml(t, variantIn) {
   const readOnly = variantIn === 'ref' || shareMode();
   const variant = variantIn === 'ref' ? 'schedule' : variantIn;
   const editOn = editMode();
-  const showActs = (variant === 'schedule' || variant === 'park') && !readOnly;
+  /* 행 편집 버튼 — 일정 탭은 편집 모드(🔓)일 때만 열 자체를 만들고, 주차 탭은 잠금이면 비활성으로 둡니다 */
+  const showActs = (variant === 'schedule' || variant === 'park') && !readOnly && (variant !== 'schedule' || editOn);
   const groups = groupsOf(t);
   const cols = COLS[variant] || [];
   const heads = [{ key: 'date', label: '일정', cls: 'c-date', span: 2 },
@@ -1209,6 +1212,7 @@ function tableHtml(t, variantIn) {
 }
 /* 표 아래 안내 — 잠금 상태에서는 편집·칸 너비 조절이 왜 안 되는지 알려 줍니다 */
 function tableHint(variant, editOn) {
+  if (!editOn && variant === 'packing') return '🔒 잠금 상태 — <b>준비물 체크</b>는 지금도 됩니다. <b>추가·빼기</b>는 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 됩니다.';
   if (!editOn) return '🔒 잠금 상태 — 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 ' + (variant === 'schedule' ? '<b>항목 수정·순서 변경</b>과 ' : variant === 'park' ? '<b>주차 정보 수정</b>과 ' : '') + '<b>칸 너비 조절</b>을 할 수 있습니다.';
   if (variant === 'schedule') return '· 행의 <b>✎ 편집</b>으로 고치고(삭제는 편집 창에서), 행 왼쪽 <b>⠿</b> 를 끌면 순서가 바뀝니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
   if (variant === 'park') return '· 행의 <b>✎ 편집</b>에서 주차장·요금을 고치고 지웁니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
@@ -1233,9 +1237,9 @@ function mobileDays(t, variantIn) {
         if (variant === 'schedule') {
           const sub = (it.memo || it.park) ? '<span class="sub">' + [(it.park ? '🅿️ ' + esc(it.park) : ''), esc(it.memo)].filter(Boolean).join(' · ') + '</span>' : '';
           h += '<div class="mrow sch' + (readOnly ? ' ro' : '') + '" data-id="' + it.id + '"' + (!readOnly && editOn ? ' data-act="item:edit"' : '') + '>' +
-            (readOnly ? '' : editOn ? '<span class="mgrip" data-drag="' + it.id + '" role="button" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기">⠿</span>' : '<span class="mgrip off" aria-hidden="true">🔒</span>') +
+            (readOnly || !editOn ? '' : '<span class="mgrip" data-drag="' + it.id + '" role="button" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기">⠿</span>') +
             badge(it.kind) + '<div class="mt">' + esc(it.title) + sub + '</div>' +
-            (readOnly ? '' : '<button class="ebtn sm" data-act="item:edit" data-id="' + it.id + '"' + (editOn ? '' : ' disabled') + '>✎ 편집</button>') + '</div>';
+            (readOnly || !editOn ? '' : '<button class="ebtn sm" data-act="item:edit" data-id="' + it.id + '">✎ 편집</button>') + '</div>';
           return;
         }
         let sub = '', mv = '';
@@ -1308,20 +1312,21 @@ function refTable(t) { return UI.mobile ? mobileSchedule(t, 'ref') : tableHtml(t
 function packingTab(t) {
   const t2 = t;
   const names = packNames(t2), chk = packChecks(t2), ro = shareMode();
-  const on = editMode();     /* 이 탭의 자물쇠를 풀었을 때만 체크·추가·빼기 */
-  const bar = '<div class="toolbar"><div class="grow"><span class="lbl">' + (on ? '준비물 · 체크하면 형광펜으로 표시' : '준비물 · 🔒 잠금 중') + '</span></div>' + (ro ? '' : lockBtn()) + '</div>';
+  const on = editMode();     /* 체크는 잠금 상태에서도 / 추가·빼기는 자물쇠를 풀었을 때만 */
+  const bar = '<div class="toolbar"><div class="grow"><span class="lbl">' + (on ? '준비물 · 체크하면 형광펜으로 표시' : '준비물 · 체크는 지금도 됩니다 · 추가는 🔒 잠금 해제 후') + '</span></div>' + (ro ? '' : lockBtn()) + '</div>';
   const done = names.filter(n => chk[n]).length;
   const pct = names.length ? Math.round(done / names.length * 100) : 0;
   const head = '<div class="card"><div class="packhead"><span class="big">🎒</span><div class="ttl">준비물 체크</div><div class="spacer"></div>' +
     '<span class="pct">' + done + ' / ' + names.length + '</span></div>' +
     (ro ? '<div class="packstat" id="packStatus"></div>' : '') +
     '<div style="padding:0 14px"><div class="prog"><i style="width:' + pct + '%"></i></div></div>' +
-    '<div class="packlist">' + (names.length ? names.map(n => '<button class="pk' + (chk[n] ? ' on' : '') + (ro || on ? '' : ' locked') + '" data-act="' + (ro ? 'share:pack' : 'pack:toggle') + '" data-name="' + esc(n) + '">' +
+    '<div class="packlist">' + (names.length ? names.map(n => '<button class="pk' + (chk[n] ? ' on' : '') + '" data-act="' + (ro ? 'share:pack' : 'pack:toggle') + '" data-name="' + esc(n) + '">' +
       '<span class="box">' + (chk[n] ? '✓' : '') + '</span>' + esc(n) +
       (ro || !on ? '' : '<span class="x" data-act="pack:del" data-name="' + esc(n) + '" title="목록에서 빼기">✕</span>') + '</button>').join('') : '<span style="font-size:13px;color:#9aa8bb">아직 준비물이 없습니다.' + (ro || !on ? '' : ' 아래에서 추가하세요.') + '</span>') + '</div>' +
     (ro ? '<div class="packadd"><input id="packNew" placeholder="준비물 추가 (예: 선크림)" enterkeyhint="done"><button class="btn primary sm" data-act="share:packadd">추가</button></div>' +
       '<p class="hint" style="padding:2px 4px 12px;margin:0">체크·추가는 가족 모두에게 바로 저장됩니다. <b>삭제는 여행을 만든 분만</b> 할 수 있습니다.</p>'
-      : '<div class="packadd"><input id="packNew" placeholder="준비물 추가 (예: 충전기)" enterkeyhint="done"' + (on ? '' : ' disabled') + '><button class="btn primary sm" data-act="pack:add"' + (on ? '' : ' disabled') + '>추가</button></div>') + '</div>';
+      : (on ? '<div class="packadd"><input id="packNew" placeholder="준비물 추가 (예: 충전기)" enterkeyhint="done"><button class="btn primary sm" data-act="pack:add">추가</button></div>'
+        : '<p class="hint" style="padding:2px 4px 12px;margin:0">🔒 잠금 상태 — <b>체크</b>는 그대로 하실 수 있고, <b>준비물 추가·빼기</b>는 위 자물쇠를 풀면 됩니다.</p>')) + '</div>';
   return bar + '<div class="tabbody">' + head +
     '<div style="display:flex;align-items:center;gap:8px;margin:16px 2px 8px"><h3 style="font-size:15px">일정별 준비물</h3>' +
     '<span style="font-size:12px;color:#93a3b8">항목마다 무엇을 챙길지 — 눌러서 체크</span></div>' +
@@ -1335,7 +1340,7 @@ function settleTab(t) {
       '<p>비밀번호 4자리를 입력하면 예산·집행·차액을 볼 수 있습니다.</p>' +
       '<form class="pinform" data-act="settle:form"><input id="pin" type="password" inputmode="numeric" maxlength="4" placeholder="••••" aria-label="비밀번호">' +
       '<button class="btn primary" type="submit">열기</button></form>' +
-      '<p style="font-size:11.5px;color:#a8b4c4;margin-top:2px">이 탭만 잠깁니다 — 일정·메모·주차·준비물은 그대로 보입니다.</p></div></div>';
+      '<p style="font-size:11.5px;color:#a8b4c4;margin-top:2px">이 탭만 잠깁니다 — 일정(메모 포함)·주차·준비물은 그대로 보입니다.</p></div></div>';
   }
   const items = t.items;
   let sumB = 0, sumS = 0, any = false;
@@ -1590,7 +1595,7 @@ function shareModal(t) {
   UI.itemModal = null;
   const s = (ST.shares || {})[t.id] || null;
   const r2ok = !!String(GAL.url || '').trim();
-  const lead = '가족에게는 <b>일정·메모·주차·준비물·갤러리</b>만 보입니다. <b>🔒 정산(예산·집행)</b>은 공유되지 않고, 고치거나 지우는 버튼도 없습니다. 가족이 올린 사진은 같은 여행 폴더에 쌓여 내 앱에도 바로 보입니다.';
+  const lead = '가족에게는 <b>일정(메모 포함)·주차·준비물·갤러리</b>만 보입니다. <b>🔒 정산(예산·집행)</b>은 공유되지 않고, 고치거나 지우는 버튼도 없습니다. 가족이 올린 사진은 같은 여행 폴더에 쌓여 내 앱에도 바로 보입니다.';
   let body;
   if (!r2ok) {
     body = '<div class="notice"><div><b>갤러리(R2)부터 연결해 주세요.</b> 공유 링크와 가족이 올린 사진은 Cloudflare R2에 저장됩니다. ⚙️ 설정에서 Worker 주소·업로드 토큰을 넣으면 여기서 링크를 만들 수 있습니다.</div></div>' +
@@ -1627,7 +1632,7 @@ function familyModal() {
   UI.itemModal = null;
   const f = ST.family && ST.family.key ? ST.family : null;
   const r2ok = !!String(GAL.url || '').trim();
-  const lead = '링크 <b>하나</b>로 <b>지난 여행부터 앞으로 추가할 여행까지 전부</b> 가족에게 보입니다. 가족은 <b>일정·메모·주차·준비물·갤러리</b>를 보고, <b>준비물 체크·추가</b>와 <b>사진 올리기</b>를 함께 할 수 있습니다. <b>🔒 정산(예산·집행)</b>은 보이지 않고, 여행을 고치거나 지우는 버튼도 없습니다.';
+  const lead = '링크 <b>하나</b>로 <b>지난 여행부터 앞으로 추가할 여행까지 전부</b> 가족에게 보입니다. 가족은 <b>일정(메모 포함)·주차·준비물·갤러리</b>를 보고, <b>준비물 체크·추가</b>와 <b>사진 올리기</b>를 함께 할 수 있습니다. <b>🔒 정산(예산·집행)</b>은 보이지 않고, 여행을 고치거나 지우는 버튼도 없습니다.';
   let body;
   if (!r2ok) {
     body = '<div class="notice"><div><b>갤러리(R2)부터 연결해 주세요.</b> 가족 공유 링크와 가족이 올린 사진은 Cloudflare R2에 저장됩니다. ⚙️ 설정에서 Worker 주소·업로드 토큰을 넣으면 여기서 켤 수 있습니다.</div></div>' +
@@ -1930,7 +1935,7 @@ function act(name, el, e) {
     case 'item:del': {
       if (shareMode()) { toast('가족 공유 화면에서는 지울 수 없습니다'); break; }
       const id = el.dataset.id, tr = t;
-      confirmDialog('항목 삭제', '이 항목을 모든 탭(일정·메모·주차·준비물·정산)에서 지웁니다.', '삭제', () => {
+      confirmDialog('항목 삭제', '이 항목을 모든 탭(일정·주차·준비물·정산)에서 지웁니다.', '삭제', () => {
         const res = removeItem(tr, id);
         UI.itemModal = null; closeModal(); rerenderTrip();
         if (res) toast('삭제했습니다', { ms: 5000, action: { label: '실행 취소', fn: () => { tr.items.splice(res.idx, 0, res.item); touch('itemUndo'); rerenderTrip(); toast('되살렸습니다'); } } });
@@ -1996,7 +2001,7 @@ function act(name, el, e) {
     }
     /* --- packing --- */
     case 'pack:toggle': {
-      if (tabLocked('packing')) { lockToast('packing'); break; }
+      /* 준비물 체크는 잠금 상태에서도 저장·동기화됩니다 — 추가·빼기만 편집 모드 */
       const n = el.dataset.name;
       t.packCheck = t.packCheck || {};
       if (t.packCheck[n]) delete t.packCheck[n]; else t.packCheck[n] = true;
