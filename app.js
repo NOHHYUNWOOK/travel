@@ -15,7 +15,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const WDAY = ['일', '월', '화', '수', '목', '금', '토'];
 const SLOTS = ['오전', '오후'];
 const SETTLE_PW = '1019';
-const BUILD = '2026-12-03b';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+const BUILD = '2026-12-04a';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -221,10 +221,17 @@ function saveSyncCfg() {
 function saveGalCfg() {
   try { localStorage.setItem('travel.gal.v1', JSON.stringify({ url: GAL.url, token: GAL.token, updatedAt: (ST.r2 && Number(ST.r2.updatedAt)) || 0 })); } catch (e) { }
 }
-/* R2 설정을 이 기기 기준으로 '바뀐 것'으로 표시 — 로컬 저장 + 비공개 저장소(travel-data) 업로드 예약 */
+/* R2 설정을 이 기기 기준으로 '바뀐 것'으로 표시 — 로컬 저장 + 비공개 저장소(travel-data) 업로드 예약
+   단, 아직 저장소 자료를 받기 전인 빈 기기에서는 updatedAt 을 올리지 않습니다. 빈 목록이 '최신'이 되어
+   다음 syncPull 이 원격 여행을 통째로 지워버리기 때문입니다(2026-12-03 사고). 그때는 이 기기에만 저장합니다. */
 function stampGalCfg() {
   ST.r2 = GAL.url ? { url: GAL.url, token: GAL.token, updatedAt: Date.now() } : null;
   saveGalCfg();
+  if (!ST.trips.length || (SYNC.url && SYNC.token && !SYNC.lastSync)) {
+    saveLocal(); paintSyncDot();
+    console.log('[travel] galCfg · 이 기기에만 저장(빈 기기) — 저장소 업로드 예약 안 함');
+    return;
+  }
   touch('galCfg');
 }
 /* 비공개 저장소의 r2 설정을 이 기기에 반영 — 이 기기 GAL 이 비었거나 원격이 더 최신일 때만 채웁니다.
@@ -687,13 +694,19 @@ async function syncPull(silent) {
     try { remote = JSON.parse(txt); } catch (e) { throw new Error('저장소 파일 형식이 올바르지 않습니다'); }
     const rt = Number(remote && remote.updatedAt) || 0;
     const prevR2 = ST.r2 ? { url: ST.r2.url, token: ST.r2.token, updatedAt: Number(ST.r2.updatedAt) || 0 } : (GAL.url ? { url: GAL.url, token: GAL.token, updatedAt: 0 } : null);
-    if (rt >= (ST.updatedAt || 0)) {
+    /* 안전장치 — 이 기기가 아직 자료를 못 받은 빈 목록인데 원격에 여행이 있으면, 이 기기 updatedAt 이
+       앞서 있어도 빈 목록으로 원격을 덮어쓰지 않고 원격을 받아옵니다(2026-12-03 사고). mergeR2 는 기존대로 최신 R2 유지. */
+    const emptyLocal = !ST.trips.length;
+    const remoteHasTrips = Array.isArray(remote.trips) && remote.trips.length > 0;
+    if (rt >= (ST.updatedAt || 0) || (emptyLocal && remoteHasTrips)) {
+      const rescue = !(rt >= (ST.updatedAt || 0));
       applyState(remote);
       const merged = mergeR2(remote, prevR2);
       if (merged.keep) ST.r2 = merged.keep;
       saveLocal(); renderAll();
       SYNC.state = 'ok';
-      SYNC.lastMsg = '저장소 자료로 맞춤 · 여행 ' + ST.trips.length + '개' + (merged.changed ? ' · R2 설정도 받음' : '');
+      SYNC.lastMsg = (rescue ? '빈 기기 — 저장소 자료로 채움 · 여행 ' : '저장소 자료로 맞춤 · 여행 ') + ST.trips.length + '개' + (merged.changed ? ' · R2 설정도 받음' : '');
+      if (rescue) console.log('[travel] syncPull · 빈 기기라 원격 여행을 살림(덮어쓰기 방지)');
     } else {
       const merged = mergeR2(remote, prevR2);
       if (merged.keep) ST.r2 = merged.keep;
@@ -713,6 +726,22 @@ async function syncPush(reason) {
   if (SYNC.pushing) { SYNC.needPush = true; return; }
   SYNC.pushing = true; SYNC.state = 'busy'; paintSyncDot();
   try {
+    /* 안전장치 — 저장소 자료를 한 번도 받아 본 적 없는 기기(SYNC.lastSync=0)가 빈 목록을 올리면
+       원격 여행이 통째로 지워집니다. 그 경우 원격에 여행이 있으면 올리지 않고 원격을 먼저 받아옵니다. */
+    if (!ST.trips.length && !SYNC.lastSync && reason !== 'init') {
+      try {
+        const rv = await fetch(syncUrl() + '/' + DATA_FILE, { headers: Object.assign(apiHeaders(), { 'Accept': 'application/vnd.github.raw+json' }), cache: 'no-store' });
+        if (rv.ok) {
+          const rd = JSON.parse(await rv.text());
+          if (rd && Array.isArray(rd.trips) && rd.trips.length) {
+            SYNC.lastMsg = '빈 기기 — 저장소 자료를 먼저 받아옵니다';
+            console.log('[travel] syncPush · 빈 기기라 올리지 않고 원격을 받아옴(덮어쓰기 방지)');
+            await syncPull(true);
+            return;
+          }
+        }
+      } catch (e) { console.warn('[travel] syncPush · 원격 확인 실패', e); }
+    }
     /* 이 기기에 R2 설정이 없어도, 저장소에 있는 설정을 지우지 않도록 한 번 읽어 함께 실어 보냅니다 */
     if (!ST.r2) {
       try {
@@ -1885,7 +1914,8 @@ function act(name, el, e) {
     case 'data:import': { const f = $('#importFile'); if (f) f.click(); break; }
     case 'data:reset': {
       confirmDialog('전체 초기화', '이 기기의 여행 자료를 모두 지웁니다. 저장소(GitHub)의 자료는 그대로 남습니다. 계속할까요?', '지우기', () => {
-        ST.trips = []; ST.years = []; ST.updatedAt = Date.now(); saveLocal(); schedulePush(); UI.view = 'home'; UI.tripId = null; renderAll(); toast('초기화했습니다');
+        /* 안내문대로 이 기기만 지웁니다 — updatedAt 을 0 으로 두고 올리지 않아야 저장소(GitHub) 자료가 남습니다 */
+        ST.trips = []; ST.years = []; ST.updatedAt = 0; saveLocal(); paintSyncDot(); UI.view = 'home'; UI.tripId = null; renderAll(); toast('초기화했습니다');
       }, true);
       break;
     }
