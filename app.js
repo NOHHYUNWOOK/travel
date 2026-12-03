@@ -1370,11 +1370,11 @@ function itemModal(t, item, pre) {
     '<div class="field"><label>주차</label><input class="txt" id="iPark" value="' + esc(it.park || '') + '" placeholder="주차장 이름 (예: 정선공영주차장)" autocomplete="off">' +
     '<div class="seg" id="iParkChips" style="margin-top:8px">' + parkOpts + '</div>' +
     '<div class="chipadd" id="parkAdd" hidden><input id="newPark" placeholder="새 주차 옵션 (예: 공영주차장)" enterkeyhint="done"><button type="button" class="btn sm" data-act="add:park-save">추가</button></div>' +
-    '<button type="button" class="optlink" data-act="park:opts">✎ 주차 옵션 수정·삭제</button>' +
-    '<div class="optpanel" id="pkOptsBox" hidden>' + parkOptsBoxHtml() + '</div>' +
     '<p class="hint">여기에 적은 <b>주차장 이름</b>으로 주차 탭의 <b>📍 지도</b>가 네이버 지도를 바로 열어 줍니다. 비우면 항목 이름으로 찾습니다.</p></div>' +
     '<div class="field"><label>주차요금</label><div class="minput" style="justify-content:flex-start"><input class="txt" id="iParkFee" value="' + esc(it.parkFee == null ? '' : it.parkFee) + '" inputmode="decimal" placeholder="0" style="text-align:left;max-width:none" aria-label="주차요금"><button type="button" class="eq" data-act="money:eq2" data-f="iParkFee">=</button></div>' +
     '<p class="hint">원 단위로 적습니다. <b>=</b> 를 누르면 <code>=2000+3000</code> 처럼 더해서 넣을 수 있습니다.</p></div>' +
+    '<button type="button" class="optlink" data-act="park:opts">✎ 주차 옵션 수정·삭제</button>' +
+    '<div class="optpanel" id="pkOptsBox" hidden>' + parkOptsBoxHtml() + '</div>' +
     '<div class="field"><label>준비물</label><input class="txt" id="iPack" value="' + esc((it.pack || []).join(', ')) + '" placeholder="옷, 속옷, 양말" autocomplete="off">' +
     '<p class="hint">쉼표로 구분해 적으면 준비물 탭에서 하나씩 체크할 수 있습니다.</p></div>' +
     '<div class="two"><div class="field"><label>예산</label><div class="minput" style="justify-content:flex-start"><input class="txt" id="iBudget" value="' + esc(it.budget) + '" inputmode="decimal" placeholder="0" style="text-align:left;max-width:none"><button type="button" class="eq" data-act="money:eq2" data-f="iBudget">=</button></div></div>' +
