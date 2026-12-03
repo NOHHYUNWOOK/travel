@@ -1012,8 +1012,7 @@ const COLS = {
 /* 표 칸 너비 — 머리글 경계를 끌어서 조절하고, 탭별·칸별로 기억합니다 */
 const COLW_KEY = 'travel.colw.v1';
 let COLW = null;
-function colwAll() {
-  if (!COLW) { try { COLW = JSON.parse(localStorage.getItem(COLW_KEY) || '{}') || {}; } catch (e) { COLW = {}; } }
+function colwAll() {  if (!COLW) { try { COLW = JSON.parse(localStorage.getItem(COLW_KEY) || '{}') || {}; } catch (e) { COLW = {}; } }
   return COLW;
 }
 function colwOf(v) { const a = colwAll(); return (a[v] && typeof a[v] === 'object') ? a[v] : {}; }
@@ -1023,8 +1022,14 @@ function colwSet(v, obj) {
   try { localStorage.setItem(COLW_KEY, JSON.stringify(a)); } catch (e) { }
 }
 function colwStyle(v, key) {
+  if (!pcTable()) return '';
   const w = colwOf(v)[key];
   return w > 0 ? ' style="width:' + Math.round(w) + 'px"' : '';
+}
+/* 칸 너비 조절은 PC 화면의 표에서만 — 모바일은 카드 목록 그대로 */
+function pcTable() {
+  if (UI.mobile) return false;
+  try { return !/Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(navigator.userAgent || ''); } catch (e) { return true; }
 }
 function kindClass(k) { return k === '이동' ? 'move' : k === '식사' ? 'meal' : k === '일정' ? 'plan' : 'etc'; }
 function badge(k) { return '<span class="badge ' + kindClass(k) + '">' + esc(k) + '</span>'; }
@@ -1105,7 +1110,7 @@ function tableHtml(t, variantIn) {
     .concat(showActs ? [{ key: 'act', label: '', cls: 'c-act' }] : []);
   let h = '<div class="gridwrap"><table class="grid"><thead><tr>' +
     heads.map((c, i) => '<th class="' + c.cls + '" data-key="' + c.key + '"' + (c.span ? ' colspan="' + c.span + '"' : '') + colwStyle(variant, c.key) + '>' + c.label +
-      (i < heads.length - 1 ? '<span class="colgrip" data-grip="' + variant + '" title="끌어서 칸 너비 조절 · 두 번 누르면 처음 폭으로"></span>' : '') + '</th>').join('') +
+      (pcTable() && i < heads.length - 1 ? '<span class="colgrip" data-grip="' + variant + '" title="끌어서 칸 너비 조절 · 두 번 누르면 처음 폭으로"></span>' : '') + '</th>').join('') +
     '</tr></thead><tbody>';
   let sumB = 0, sumS = 0, hasMoney = false, sumP = 0, hasP = false;
   groups.forEach(g => {
@@ -1176,7 +1181,7 @@ function tableHtml(t, variantIn) {
     h += '<tfoot><tr><td colspan="4" style="text-align:right;color:#475569">주차요금 합계</td>' +
       '<td class="c-parkfee">' + (hasP ? '<span class="money">' + fmtWon(sumP) + '</span>' : '<span style="color:#a8b4c4">–</span>') + '</td></tr></tfoot>';
   }
-  h += '</table></div>' + (readOnly ? '' : '<p style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">· 행의 ↕ 로 순서를 바꾸고, ✎ 로 수정합니다. 같은 날 오전·오후 안에서 움직입니다.<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.</p>');
+  h += '</table></div>' + (readOnly ? '' : '<p style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">· 행의 ↕ 로 순서를 바꾸고, ✎ 로 수정합니다. 같은 날 오전·오후 안에서 움직입니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '') + '</p>');
   return h;
 }
 
@@ -2036,7 +2041,7 @@ function gripEnd(save) {
 }
 document.addEventListener('pointerdown', e => {
   const g = e.target.closest ? e.target.closest('.colgrip') : null;
-  if (!g) return;
+  if (!g || !pcTable()) return;
   const th = g.closest('th');
   if (!th) return;
   const cells = Array.from(th.parentNode.cells);

@@ -169,7 +169,11 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .grid th{ position:relative; }
 .colgrip{
   position:absolute; top:0; right:-4px; bottom:0; width:9px; cursor:col-resize; z-index:3;
-  background:transparent;
+  background:transparent; display:none;
+}
+/* 칸 너비 조절은 PC 화면에서만 */
+@media (min-width:820px) and (hover:hover) and (pointer:fine){
+  .colgrip{ display:block; }
 }
 .colgrip::after{
   content:""; position:absolute; top:6px; bottom:6px; left:4px; width:1.5px; border-radius:2px;
