@@ -1155,7 +1155,7 @@ function tableHtml(t, variantIn) {
       if (idx === 0) h += '<td class="datecell" rowspan="' + rows.length + '">' + dNum(g.date) + '<span class="dw">(' + dDayName(g.date) + ')</span></td>';
       if (idx === 0 || rows[idx - 1].slot !== r.slot) h += '<td class="slotcell" rowspan="' + spans[r.slot] + '">' + r.slot + '</td>';
       if (!r.item) {
-        const canAdd = !readOnly && editOn && variant !== 'park';   /* 항목 추가는 일정 탭에서만 */
+        const canAdd = !readOnly && editOn && variant === 'schedule';   /* 항목 추가는 일정 탭에서만 */
         h += '<td class="c-kind"></td><td class="tcell" colspan="' + (1 + cols.length + (showActs ? 1 : 0)) + '">' +
           (canAdd ? '<button class="addslot" data-act="item:new" data-date="' + g.date + '" data-slot="' + r.slot + '">＋ ' + r.slot + ' 항목 추가</button>' : '<span class="addslot off">—</span>') + '</td>';
         return;
@@ -1234,7 +1234,7 @@ function mobileDays(t, variantIn) {
     let h = '<div class="mday"><div class="mdate">' + dNum(g.date) + ' <span class="dw">(' + dDayName(g.date) + ')</span><span class="spacer"></span><span class="cnt">' + cnt + '개</span></div>';
     g.slots.forEach(s => {
       h += '<div class="mslot-h"><span>' + s.slot + '</span><span class="ln"></span>' +
-        (readOnly || !editOn ? '' : '<button class="adds" data-act="item:new" data-date="' + g.date + '" data-slot="' + s.slot + '">＋</button>') + '</div>';
+        (readOnly || !editOn || variant !== 'schedule' ? '' : '<button class="adds" data-act="item:new" data-date="' + g.date + '" data-slot="' + s.slot + '">＋</button>') + '</div>';
       s.items.forEach(it => {
         /* 📅 일정 탭 — 큰 편집 버튼 하나 + 왼쪽 손잡이로 끌어서 순서 바꾸기 (삭제는 편집 창에서) */
         if (variant === 'schedule') {
