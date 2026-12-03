@@ -199,6 +199,10 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .grid th.c-act{ text-align:center; }
 .mvt{ display:inline-block; font-size:12.5px; font-weight:800; color:#475569; white-space:nowrap; }
 .grid .c-act{ width:96px; }
+/* 관리 열은 오른쪽에 붙입니다 — 칸 너비를 넓게 저장해 표가 창보다 넓어져도 ✎ 편집·⠿ 가 화면 밖으로 밀리지 않습니다 */
+.grid th.c-act{ position:sticky; right:0; z-index:3; background:#fffbeb; box-shadow:-6px 0 8px -8px rgba(15,35,60,.22); }
+.grid td.c-act{ position:sticky; right:0; z-index:2; background:#fff; box-shadow:inset 1px 0 0 #eef3f9; }
+.grid tbody tr:hover td.c-act{ background:#fbfdff; }
 .grid td.c-money{ text-align:right; font-variant-numeric:tabular-nums; font-weight:700; }
 .grid .datecell{ background:#fafcff; text-align:center; font-weight:800; border-right:1px solid var(--line); }
 .grid .datecell .dw{ display:block; font-size:11.5px; color:var(--muted); font-weight:700; }
