@@ -566,3 +566,82 @@ details.help code{ background:#f1f5f9; padding:1px 5px; border-radius:5px; font-
 
 .packstat{ font-size:11.5px; font-weight:700; color:#0f766e; background:#ecfdf5; border-top:1px solid #dcf5ea; padding:7px 14px; }
 .packstat.err{ color:#b91c1c; background:#fef2f2; border-top-color:#fde2e2; }
+
+/* ---------- 🔒 편집 잠금 · 일정 탭 편집 버튼 · 끌어서 순서 바꾸기 ---------- */
+.appbar .lockbtn{ font-size:15px; }
+.appbar .lockbtn.on{ background:#e6f6fe; box-shadow:inset 0 0 0 1.5px #7dd3fc; }
+.rowacts.edt{ opacity:1; gap:4px; align-items:center; }
+.rdrag{
+  display:grid; place-items:center; width:22px; height:34px; border-radius:8px;
+  color:#a3b2c6; font-size:15px; cursor:grab; touch-action:none;
+  -webkit-user-select:none; user-select:none;
+}
+.rdrag:hover{ color:var(--accent-d); background:#eef8fe; }
+.rdrag:active{ cursor:grabbing; }
+.ebtn{
+  display:inline-flex; align-items:center; justify-content:center; gap:4px;
+  height:34px; padding:0 13px; border-radius:10px; white-space:nowrap;
+  font-size:13px; font-weight:800; color:var(--accent-d);
+  background:var(--accent-sk); border:1px solid #bfe4f8;
+}
+.ebtn:hover{ background:#d8effc; }
+.ebtn:active{ transform:translateY(1px); }
+.ebtn:disabled{ color:#9aa8bb; background:#f1f5f9; border-color:#e5ebf3; cursor:not-allowed; }
+.ebtn:disabled:hover{ background:#f1f5f9; }
+.grid .c-act.wid{ width:122px; }
+.addslot.off{ color:#c6d3e2; }
+
+/* 모바일 일정 행 — 손잡이 + 구분 배지 + 제목 + 큰 편집 버튼 */
+.mrow.sch{ display:flex; align-items:center; gap:8px; padding:9px 12px; }
+.mrow.sch .mt{ flex:1 1 auto; min-width:0; }
+.mrow.sch .badge{ flex:0 0 auto; }
+.mrow.sch .ebtn.sm{ flex:0 0 auto; height:36px; padding:0 11px; font-size:12.5px; border-radius:10px; }
+.mgrip{
+  flex:0 0 auto; width:20px; display:grid; place-items:center; padding:8px 0;
+  color:#a3b2c6; font-size:15px; cursor:grab; touch-action:none;
+  -webkit-user-select:none; user-select:none;
+}
+.mgrip:active{ cursor:grabbing; color:var(--accent-d); }
+.mgrip.off{ font-size:11px; opacity:.55; cursor:default; color:#b6c2d2; }
+
+/* 끌고 있는 행 / 떨어뜨릴 자리 */
+body.rowdragging{ -webkit-user-select:none; user-select:none; cursor:grabbing; }
+body.rowdragging *{ cursor:grabbing !important; }
+.grid tr.dragging td{ opacity:.42; }
+.mrow.dragging{ opacity:.45; background:#eff9ff; }
+.grid tr.drop-before td{ box-shadow:inset 0 3px 0 var(--accent); }
+.grid tr.drop-after td{ box-shadow:inset 0 -3px 0 var(--accent); }
+.mrow.drop-before{ box-shadow:inset 0 3px 0 var(--accent); }
+.mrow.drop-after{ box-shadow:inset 0 -3px 0 var(--accent); }
+.modal .mfoot .btn.delbig{ padding:11px 18px; font-size:14.5px; border-radius:12px; }
+
+/* ---------- 📅 날짜(1일차·2일차) 사이 구분선 — 굵고 진하게 ---------- */
+.grid tbody tr.daytop td{ border-top:3px solid #93a9c2; }
+.grid tbody tr.daytop:first-child td{ border-top:none; }
+.grid tbody tr.daytop td.datecell{ background:#eef5fc; }
+.grid tbody tr.daytop td.slotcell{ box-shadow:inset 0 3px 0 #93a9c2; }
+.mdaysep{ height:3px; border-radius:99px; background:linear-gradient(90deg,#b3c6da,#7f99b4,#b3c6da); margin:18px 3px 0; }
+@media(max-width:819px){
+  .mrow.sch{ grid-template-columns:none; padding:10px 11px; }
+  .mdaysep{ margin:16px 2px 0; }
+}
+
+/* 탭별 자물쇠 버튼 (툴바) */
+.toolbar{ flex-wrap:wrap; }
+.toolbar .lockbtn{
+  flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; gap:4px;
+  height:34px; padding:0 12px; border-radius:10px; white-space:nowrap;
+  font-size:12.5px; font-weight:800; color:#64748b; background:#f1f5f9; border:1px solid #e2e8f0;
+}
+.toolbar .lockbtn:hover{ background:#e8eef7; }
+.toolbar .lockbtn.on{ color:var(--accent-d); background:var(--accent-sk); border-color:#bfe4f8; box-shadow:0 8px 16px -14px var(--accent); }
+.toolbar .lockbtn:active{ transform:translateY(1px); }
+.pk.locked{ opacity:.72; }
+.pk.locked:active{ transform:none; }
+.packadd input:disabled{ background:#f7fafd; color:#94a3b8; }
+@media(max-width:430px){
+  .toolbar .lockbtn{ padding:0 9px; font-size:12px; height:32px; }
+  .toolbar .btn.sm{ padding:6px 8px; font-size:12.5px; }
+  .toolbar .lbl{ font-size:12px; }
+}
+.pchips.locked{ opacity:.75; }
