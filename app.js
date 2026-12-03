@@ -1316,7 +1316,7 @@ function packingTab(t) {
   const t2 = t;
   const names = packNames(t2), chk = packChecks(t2), ro = shareMode();
   const on = editMode();     /* 체크는 잠금 상태에서도 / 추가·빼기는 자물쇠를 풀었을 때만 */
-  const bar = '<div class="toolbar"><div class="grow"><span class="lbl">' + (on ? '준비물 · 체크하면 형광펜으로 표시' : '준비물 · 체크는 지금도 됩니다 · 추가는 🔒 잠금 해제 후') + '</span></div>' + (ro ? '' : lockBtn()) + '</div>';
+  const bar = '<div class="toolbar"><div class="grow"><span class="lbl">' + (on ? '준비물 · 체크하면 형광펜으로 표시' : '준비물 · 체크 가능 · 추가는 잠금 해제 후') + '</span></div>' + (ro ? '' : lockBtn()) + '</div>';
   const done = names.filter(n => chk[n]).length;
   const pct = names.length ? Math.round(done / names.length * 100) : 0;
   const head = '<div class="card"><div class="packhead"><span class="big">🎒</span><div class="ttl">준비물 체크</div><div class="spacer"></div>' +
