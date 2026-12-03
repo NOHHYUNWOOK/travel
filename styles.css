@@ -166,6 +166,19 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
   padding:9px 10px; border-bottom:1px solid #f0e2b6; border-right:1px solid #f5ead0; white-space:nowrap;
 }
 .grid th:last-child{ border-right:none; }
+.grid th{ position:relative; }
+.colgrip{
+  position:absolute; top:0; right:-4px; bottom:0; width:9px; cursor:col-resize; z-index:3;
+  background:transparent;
+}
+.colgrip::after{
+  content:""; position:absolute; top:6px; bottom:6px; left:4px; width:1.5px; border-radius:2px;
+  background:transparent; transition:background .12s;
+}
+.grid th:hover .colgrip::after{ background:#e6cf92; }
+.colgrip:hover::after{ background:#d9a520; }
+body.colresizing{ cursor:col-resize; user-select:none; -webkit-user-select:none; }
+body.colresizing .colgrip::after{ background:#d9a520; }
 .grid td{ padding:8px 10px; border-bottom:1px solid var(--line); border-right:1px solid #eef3f9; vertical-align:middle; }
 .grid td:last-child{ border-right:none; }
 .grid tr:last-child td{ border-bottom:none; }
@@ -173,8 +186,10 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .grid .c-slot{ width:76px; }
 .grid .c-kind{ width:70px; }
 .grid .c-memo{ width:auto; }
-.grid .c-park{ width:150px; }
-.grid .c-pack{ width:210px; }
+.grid .c-park{ width:auto; }
+.grid .c-parkfee{ width:150px; text-align:right; }
+.grid td.c-parkfee{ text-align:right; font-variant-numeric:tabular-nums; font-weight:700; }
+.grid .c-pack{ width:auto; }
 .grid .c-money{ width:152px; text-align:right; }
 .grid .c-act{ width:96px; }
 .grid td.c-money{ text-align:right; font-variant-numeric:tabular-nums; font-weight:700; }
@@ -189,6 +204,8 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .rowacts .rb{ width:26px; height:26px; border-radius:8px; display:grid; place-items:center; font-size:12.5px; color:#93a3b8; background:#f4f7fb; }
 .rowacts .rb:hover{ color:var(--ink); background:#e8eef7; }
 .rowacts .rb:disabled{ opacity:.3; }
+.rowacts.always{ opacity:1; }
+.rowacts .rb.del:hover{ color:#b91c1c; background:#fef2f2; }
 .grid tfoot td{ background:#f8fafc; font-weight:800; }
 .grid .addrow td{ padding:4px 8px 6px; }
 .addslot{ font-size:12.5px; color:#9aa8bb; font-weight:700; }
@@ -202,6 +219,9 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .cell-input:hover{ border-color:#e8eef7; background:#fbfdff; }
 .cell-input:focus{ outline:none; border-color:var(--accent); background:#fff; box-shadow:0 0 0 3px rgba(14,165,233,.12); }
 .cell-input::placeholder{ color:#b6c2d2; }
+/* 메모는 굵고 진하게 */
+.cell-input.cell-memo{ font-weight:700; color:#1e293b; }
+.roc.roc-memo{ font-weight:700; color:#1e293b; }
 
 /* packing chips */
 .pchips{ display:flex; flex-wrap:wrap; gap:4px; }
@@ -220,6 +240,18 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .parkchip .pin{ font-size:11px; }
 .parkchip.none{ color:#b6c2d2; font-weight:600; }
 .parkchip.map{ color:var(--accent-d); border-color:#bfe4f8; background:var(--accent-sk); }
+
+/* 🅿️ 주차 탭 — 주차장 이름 칸 + 바로 지도 버튼 */
+.parkedit{ display:flex; align-items:center; gap:6px; }
+.parkedit .parkname{ flex:1 1 auto; min-width:0; font-weight:700; border-color:#e8eef7; background:#fbfdff; }
+.parkedit .parkname:focus{ border-color:var(--accent); background:#fff; }
+.parkgo{
+  flex:0 0 auto; display:inline-flex; align-items:center; gap:3px; white-space:nowrap;
+  font-size:12px; font-weight:800; color:var(--accent-d); background:var(--accent-sk);
+  border:1px solid #bfe4f8; border-radius:7px; padding:4px 8px; text-decoration:none;
+}
+.parkgo:hover{ background:#e0f2fe; }
+.parkgo:active{ transform:translateY(1px); }
 
 /* money */
 .money{ font-variant-numeric:tabular-nums; font-weight:700; }
@@ -268,9 +300,36 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .mrow .mt .sub{ display:block; font-size:11.5px; font-weight:600; color:var(--muted); margin-top:2px; font-variant-numeric:tabular-nums; }
 .mrow .mv{ font-size:12px; color:var(--muted); text-align:right; max-width:44vw; word-break:break-word; }
 .mrow .mv .pchips{ justify-content:flex-end; }
+.mrow .mv.memo{ font-weight:700; color:#1e293b; }
 .mrow.emptyrow{ color:#a9b7c9; }
 .mrow .acts2{ display:flex; gap:3px; justify-content:flex-end; }
 .mrow .acts2 .rb{ width:26px; height:26px; border-radius:8px; display:grid; place-items:center; font-size:12px; background:#f4f7fb; color:#93a3b8; }
+
+/* 🅿️ 주차 탭(모바일) */
+.mpk{ padding:9px 12px 10px; border-bottom:1px solid #f2f5fa; }
+.mpk:last-child{ border-bottom:none; }
+.mpk.none{ display:flex; gap:8px; align-items:center; font-size:12px; color:#9aa8bb; }
+.mpk .lb{ font-size:11.5px; font-weight:800; color:#7d8ea6; }
+.mpk-h{ display:flex; align-items:center; gap:6px; font-size:14px; font-weight:700; }
+.mpk-h .t{ min-width:0; word-break:break-word; }
+.mpk-h .m{ font-size:11.5px; color:var(--muted); font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:34vw; }
+.mpk-h .rb{ margin-left:auto; flex:0 0 auto; width:26px; height:26px; border-radius:8px; display:grid; place-items:center; font-size:12.5px; color:#93a3b8; background:#f4f7fb; }
+.mpk-acts{ margin-left:auto; flex:0 0 auto; display:flex; gap:4px; }
+.mpk-acts .rb{ margin-left:0; width:26px; height:26px; border-radius:8px; display:grid; place-items:center; font-size:12.5px; color:#93a3b8; background:#f4f7fb; }
+.mpk-acts .rb.del{ color:#c9a4a4; }
+.mpk-acts .rb.del:active{ color:#b91c1c; background:#fef2f2; }
+.mpk-f{ display:flex; align-items:center; gap:8px; margin-top:7px; }
+.mpk-f > .lb{ flex:0 0 48px; }
+.mpk-f .parkedit{ flex:1 1 auto; min-width:0; }
+.mpk-f .amtwrap{ flex:1 1 auto; display:flex; justify-content:flex-end; }
+.mpk-f .minput{ flex:1 1 auto; }
+.mpk-f .minput input{ max-width:none; }
+.mpksum{
+  display:flex; justify-content:space-between; align-items:center; margin-top:12px;
+  padding:11px 13px; border-radius:12px; background:#fff; border:1px solid var(--line);
+  box-shadow:var(--shadow); font-size:13px; font-weight:700; color:#475569;
+}
+.mpksum b{ font-size:14.5px; color:var(--ink); font-variant-numeric:tabular-nums; }
 
 /* ---------- packing tab ---------- */
 .packhead{ display:flex; align-items:center; gap:10px; padding:14px; border-bottom:1px solid var(--line); }
@@ -429,6 +488,20 @@ details.help code{ background:#f1f5f9; padding:1px 5px; border-radius:5px; font-
 .optlist{ display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
 .opt{ display:inline-flex; align-items:center; gap:6px; background:#f4f7fb; border:1px solid #e5ebf3; border-radius:9px; padding:5px 9px; font-size:12.5px; font-weight:700; color:var(--ink2); }
 .opt .x{ color:#b6c2d2; font-size:11px; }
+
+/* 주차 옵션 관리(⚙️ 설정 · 항목 수정) */
+.optrows{ display:flex; flex-direction:column; gap:6px; }
+.optrow{ display:flex; align-items:center; gap:6px; }
+.optrow .optin{ flex:1 1 auto; min-width:0; padding:7px 10px; font-size:13px; }
+.optrow .optin:disabled{ background:#f7fafd; color:#64748b; }
+.optrow .fix{ flex:0 0 auto; font-size:11px; font-weight:800; color:#93a3b8; background:#f4f7fb; border:1px solid #e5ebf3; border-radius:7px; padding:4px 8px; }
+.optrow .x2{ flex:0 0 auto; width:28px; height:28px; border-radius:8px; display:grid; place-items:center; color:#b6c2d2; background:#f4f7fb; font-size:12px; }
+.optrow .x2:hover{ color:#b91c1c; background:#fef2f2; }
+.optadd{ display:flex; gap:6px; margin-top:6px; }
+.optadd .txt{ flex:1 1 auto; min-width:0; padding:7px 10px; font-size:13px; }
+.optlink{ font-size:12px; font-weight:800; color:var(--accent-d); background:var(--accent-sk); border:1px solid #bfe4f8; border-radius:8px; padding:5px 9px; margin-top:8px; }
+.optlink.on{ background:#e0f2fe; }
+.optpanel{ margin-top:8px; padding:10px; border-radius:10px; background:#f8fbff; border:1px solid #e2eefa; }
 
 /* ---------- 반응형 다듬기 ---------- */
 @media(max-width:819px){
