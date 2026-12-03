@@ -159,7 +159,7 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .card{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); overflow:hidden; }
 .card + .card{ margin-top:12px; }
 
-.gridwrap{ background:#fff; border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); overflow:hidden; }
+.gridwrap{ background:#fff; border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); overflow:hidden; overflow-x:auto; }
 .grid{ width:100%; border-collapse:separate; border-spacing:0; font-size:14px; table-layout:fixed; }
 .grid th{
   background:#fffbeb; color:#7c5b00; font-size:12.5px; font-weight:800; text-align:left;
@@ -195,6 +195,9 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .grid td.c-parkfee{ text-align:right; font-variant-numeric:tabular-nums; font-weight:700; }
 .grid .c-pack{ width:auto; }
 .grid .c-money{ width:152px; text-align:right; }
+.grid .c-move{ width:124px; }
+.grid th.c-act{ text-align:center; }
+.mvt{ display:inline-block; font-size:12.5px; font-weight:800; color:#475569; white-space:nowrap; }
 .grid .c-act{ width:96px; }
 .grid td.c-money{ text-align:right; font-variant-numeric:tabular-nums; font-weight:700; }
 .grid .datecell{ background:#fafcff; text-align:center; font-weight:800; border-right:1px solid var(--line); }
@@ -307,6 +310,9 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .mrow .mv{ font-size:12px; color:var(--muted); text-align:right; max-width:44vw; word-break:break-word; }
 .mrow .mv .pchips{ justify-content:flex-end; }
 .mrow .mv.memo{ font-weight:700; color:#1e293b; }
+.mrow .mvpk{ display:flex; flex-direction:column; align-items:flex-end; gap:5px; }
+.mrow .mvpk .pchips{ justify-content:flex-end; }
+.ebtn.xs{ height:28px; padding:0 9px; font-size:11.5px; border-radius:8px; }
 .mrow.emptyrow{ color:#a9b7c9; }
 .mrow .acts2{ display:flex; gap:3px; justify-content:flex-end; }
 .mrow .acts2 .rb{ width:26px; height:26px; border-radius:8px; display:grid; place-items:center; font-size:12px; background:#f4f7fb; color:#93a3b8; }

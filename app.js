@@ -15,6 +15,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const WDAY = ['일', '월', '화', '수', '목', '금', '토'];
 const SLOTS = ['오전', '오후'];
 const SETTLE_PW = '1019';
+const BUILD = '2026-12-03b';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -119,6 +120,7 @@ function normItem(o) {
     kind: o.kind || '일정',
     title: o.title || '',
     memo: o.memo || '',
+    moveTime: o.moveTime == null ? '' : String(o.moveTime),   /* 이동시간 — 예: 1시간 30분 */
     park: o.park || '',
     parkFee: o.parkFee == null ? '' : String(o.parkFee),
     pack: Array.isArray(o.pack) ? o.pack.filter(Boolean) : [],
@@ -285,7 +287,7 @@ function shareSnapshot(t) {
     v: 1, id: t.id, title: t.title, start: t.start, end: t.end,
     items: (t.items || []).map(i => ({
       id: i.id, date: i.date, slot: i.slot, kind: i.kind, title: i.title,
-      memo: i.memo || '', park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: (i.pack || []).slice(),
+      memo: i.memo || '', moveTime: i.moveTime || '', park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: (i.pack || []).slice(),
     })),
     packExtra: (t.packExtra || []).slice(),
     packCheck: Object.assign({}, t.packCheck || {}),
@@ -468,7 +470,7 @@ function familyTripSnap(t) {
     id: t.id, title: t.title, start: t.start, end: t.end,
     items: (t.items || []).map(i => ({
       id: i.id, date: i.date, slot: i.slot, kind: i.kind, title: i.title,
-      memo: i.memo || '', park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: (i.pack || []).slice(),
+      memo: i.memo || '', moveTime: i.moveTime || '', park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: (i.pack || []).slice(),
     })),
     packExtra: (t.packExtra || []).slice(),
     packCheck: Object.assign({}, t.packCheck || {}),
@@ -1028,7 +1030,7 @@ function toolbarText(t, msg) {
 
 /* ---------------- table ---------------- */
 const COLS = {
-  schedule: [],
+  schedule: [{ key: 'moveTime', label: '이동시간', cls: 'c-move' }],
   memo: [{ key: 'memo', label: '메모' }],
   park: [{ key: 'park', label: '주차장', cls: 'c-park' }, { key: 'parkfee', label: '주차요금', cls: 'c-parkfee' }],
   packing: [{ key: 'pack', label: '준비물', cls: 'c-pack' }],
@@ -1084,6 +1086,12 @@ function parkFeeText(it) {
   if (v == null) return '<span style="color:#c6d3e2">—</span>';
   return '<span class="money">' + fmtWon(v) + '</span>';
 }
+/* 이동시간 칸 — 편집 창에 적은 글자 그대로(예: 1시간 30분, 45분) 보입니다 */
+function moveTimeCell(it) {
+  const v = String((it && it.moveTime) || '').trim();
+  if (!v) return '<span style="color:#c6d3e2">—</span>';
+  return '<span class="mvt">🚗 ' + esc(v) + '</span>';
+}
 function parkLink(it) {
   const label = String(it.park || '').trim();
   if (!label) return '<span style="color:#c6d3e2">—</span>';
@@ -1127,14 +1135,14 @@ function tableHtml(t, variantIn) {
   const readOnly = variantIn === 'ref' || shareMode();
   const variant = variantIn === 'ref' ? 'schedule' : variantIn;
   const editOn = editMode();
-  /* 행 편집 버튼 — 일정·주차 탭 모두 편집 모드(🔓)일 때만 관리 열을 만들고, 잠금이면 열 자체를 숨깁니다 */
-  const showActs = (variant === 'schedule' || variant === 'park') && !readOnly && editOn;
+  /* 행 편집 버튼 — 일정·주차·준비물 탭 모두 편집 모드(🔓)일 때 관리 열을 만들고, 잠금이면 열 자체를 숨깁니다 */
+  const showActs = (variant === 'schedule' || variant === 'park' || variant === 'packing') && !readOnly && editOn;
   const groups = groupsOf(t);
   const cols = COLS[variant] || [];
   const heads = [{ key: 'date', label: '일정', cls: 'c-date', span: 2 },
     { key: 'kind', label: '구분', cls: 'c-kind' }, { key: 'title', label: '항목', cls: '' }]
     .concat(cols.map(c => ({ key: c.key, label: c.label, cls: c.cls || '' })))
-    .concat(showActs ? [{ key: 'act', label: '', cls: 'c-act' + (variant === 'schedule' || variant === 'park' ? ' wid' : '') }] : []);
+    .concat(showActs ? [{ key: 'act', label: '관리', cls: 'c-act wid' }] : []);
   /* 칸 너비 손잡이는 편집 모드(🔓)에서만 — 잠금 상태에서는 실수로 너비가 바뀌지 않습니다 */
   const showGrip = pcTable() && editOn;
   let h = '<div class="gridwrap"><table class="grid"><thead><tr>' +
@@ -1173,6 +1181,7 @@ function tableHtml(t, variantIn) {
         h += '<td class="c-park">' + (readOnly || !editOn ? parkLink(it) : parkEditor(it)) + '</td>' +
           '<td class="c-parkfee">' + (readOnly || !editOn ? parkFeeText(it) : moneyInput(it, 'parkFee', '–')) + '</td>';
       }
+      else if (variant === 'schedule') h += '<td class="c-move">' + moveTimeCell(it) + '</td>';
       else if (variant === 'packing') h += '<td>' + packChips(t, it) + '</td>';
       else if (variant === 'settle') {
         const d = diffOf(it);
@@ -1188,8 +1197,11 @@ function tableHtml(t, variantIn) {
           /* 주차 탭 — 편집 버튼 하나만(삭제는 편집 창에서), 잠금 상태에서는 이 열 자체가 없음 */
           h += '<td class="c-act"><div class="rowacts edt">' +
             '<button class="ebtn" data-act="item:edit" data-id="' + it.id + '" title="주차 정보 수정·삭제">✎ 편집</button></div></td>';
+        } else if (variant === 'packing') {
+          /* 준비물 탭 — 이 항목의 준비물을 편집 창에서 고칩니다 */
+          h += '<td class="c-act"><div class="rowacts edt">' +
+            '<button class="ebtn" data-act="item:edit" data-id="' + it.id + '" title="이 항목의 준비물 수정">✎ 편집</button></div></td>';
         } else {
-          /* 일정 탭 — 편집 버튼 하나만. 순서는 행을 끌어서, 삭제는 편집 창에서 */
           h += '<td class="c-act"><div class="rowacts edt">' +
             '<span class="rdrag" data-drag="' + it.id + '" role="button" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기">⠿</span>' +
             '<button class="ebtn" data-act="item:edit" data-id="' + it.id + '" title="항목 수정·삭제">✎ 편집</button></div></td>';
@@ -1215,10 +1227,11 @@ function tableHtml(t, variantIn) {
 }
 /* 표 아래 안내 — 잠금 상태에서는 편집·칸 너비 조절이 왜 안 되는지 알려 줍니다 */
 function tableHint(variant, editOn) {
-  if (!editOn && variant === 'packing') return '🔒 잠금 상태 — <b>준비물 체크</b>는 지금도 됩니다. <b>추가·빼기</b>는 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 됩니다.';
+  if (!editOn && variant === 'packing') return '🔒 잠금 상태 — <b>준비물 체크</b>는 지금도 됩니다. <b>추가·빼기</b>와 <b>일정별 준비물 수정</b>은 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 됩니다.';
   if (!editOn) return '🔒 잠금 상태 — 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 ' + (variant === 'schedule' ? '<b>항목 수정·순서 변경</b>과 ' : variant === 'park' ? '<b>주차 정보 수정</b>과 ' : '') + '<b>칸 너비 조절</b>을 할 수 있습니다.';
-  if (variant === 'schedule') return '· 행의 <b>✎ 편집</b>으로 고치고(삭제는 편집 창에서), 행 왼쪽 <b>⠿</b> 를 끌면 순서가 바뀝니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
+  if (variant === 'schedule') return '· 행의 <b>✎ 편집</b>으로 고치고(삭제는 편집 창에서), 행 오른쪽 <b>⠿</b> 를 끌면 순서가 바뀝니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
   if (variant === 'park') return '· 행의 <b>✎ 편집</b>에서 주차장·요금을 고치고 지웁니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
+  if (variant === 'packing') return '· 준비물을 눌러 체크하고, 행의 <b>✎ 편집</b>에서 그 항목의 준비물을 고칩니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
   return pcTable() ? '· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '';
 }
 
@@ -1238,7 +1251,11 @@ function mobileDays(t, variantIn) {
       s.items.forEach(it => {
         /* 📅 일정 탭 — 큰 편집 버튼 하나 + 왼쪽 손잡이로 끌어서 순서 바꾸기 (삭제는 편집 창에서) */
         if (variant === 'schedule') {
-          const sub = (it.memo || it.park) ? '<span class="sub">' + [(it.park ? '🅿️ ' + esc(it.park) : ''), esc(it.memo)].filter(Boolean).join(' · ') + '</span>' : '';
+          const parts = [];
+          if (String(it.moveTime || '').trim()) parts.push('🚗 ' + esc(String(it.moveTime).trim()));
+          if (it.park) parts.push('🅿️ ' + esc(it.park));
+          if (it.memo) parts.push(esc(it.memo));
+          const sub = parts.length ? '<span class="sub">' + parts.join(' · ') + '</span>' : '';
           h += '<div class="mrow sch' + (readOnly ? ' ro' : '') + '" data-id="' + it.id + '"' + (!readOnly && editOn ? ' data-act="item:edit"' : '') + '>' +
             (readOnly || !editOn ? '' : '<span class="mgrip" data-drag="' + it.id + '" role="button" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기">⠿</span>') +
             badge(it.kind) + '<div class="mt">' + esc(it.title) + sub + '</div>' +
@@ -1248,7 +1265,12 @@ function mobileDays(t, variantIn) {
         let sub = '', mv = '';
         if (variant === 'schedule') sub = (it.memo || it.park) ? '<span class="sub">' + [(it.park ? '🅿️ ' + esc(it.park) : ''), esc(it.memo)].filter(Boolean).join(' · ') + '</span>' : '';
         if (variant === 'memo') mv = it.memo ? esc(it.memo) : '<span style="color:#c6d3e2">메모</span>';
-        else if (variant === 'packing') mv = it.pack && it.pack.length ? '<div class="pchips">' + it.pack.map(n => '<button class="pchip' + (chk[n] ? ' done' : '') + '" data-act="' + (shareMode() ? 'share:pack' : 'pack:toggle') + '" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div>' : '<span style="color:#c6d3e2">—</span>';
+        else if (variant === 'packing') {
+          const chips = it.pack && it.pack.length ? '<div class="pchips">' + it.pack.map(n => '<button class="pchip' + (chk[n] ? ' done' : '') + '" data-act="' + (shareMode() ? 'share:pack' : 'pack:toggle') + '" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div>' : '';
+          /* 잠금을 풀었을 때만 — 이 항목의 준비물을 고치는 ✎ 편집 버튼 */
+          const pkbtn = (readOnly || !editOn) ? '' : '<button class="ebtn xs" data-act="item:edit" data-id="' + it.id + '" title="이 항목의 준비물 수정">✎ 편집</button>';
+          mv = '<div class="mvpk">' + pkbtn + (chips || (!pkbtn ? '<span style="color:#c6d3e2">—</span>' : '')) + '</div>';
+        }
         else if (variant === 'settle') {
           const b = moneyVal(it.budget), s2 = moneyVal(it.spend);
           sub = (b == null && s2 == null) ? '' : '<span class="sub">' + (b != null ? '예산 ' + fmtWon(b) : '') + (b != null && s2 != null ? ' · ' : '') + (s2 != null ? '집행 ' + fmtWon(s2) : '') + '</span>';
@@ -1273,7 +1295,7 @@ function mobileSchedule(t, variant) {
         : '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">🔒 잠금 상태 — 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 항목을 고치거나 순서를 바꿀 수 있습니다.</p>';
     } else if (variant === 'packing') {
       hint = on
-        ? '<p style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">· 준비물을 눌러 체크하고, <b>＋ 준비물</b>·✕ 로 추가·빼기 합니다.</p>'
+        ? '<p style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">· 준비물을 눌러 체크하고, <b>✎ 편집</b>에서 그 항목의 준비물을 고칩니다.</p>'
         : '<p style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">🔒 잠금 상태 — <b>준비물 체크</b>는 지금도 됩니다. <b>추가·빼기</b>는 위 자물쇠(<b>🔒</b>)를 풀면 됩니다.</p>';
     } else {
     }
@@ -1421,7 +1443,7 @@ function refreshParkOpts() {
 }
 function itemModal(t, item, pre) {
   const isNew = !item;
-  const it = item || { date: (pre && pre.date) || t.start, slot: (pre && pre.slot) || '오전', kind: '일정', title: '', memo: '', park: '', parkFee: '', pack: [], budget: '', spend: '' };
+  const it = item || { date: (pre && pre.date) || t.start, slot: (pre && pre.slot) || '오전', kind: '일정', title: '', memo: '', moveTime: '', park: '', parkFee: '', pack: [], budget: '', spend: '' };
   const dates = groupsOf(t).map(g => g.date);
   const kindOpts = ST.kinds.map(k => '<button type="button" class="sg' + (k === it.kind ? ' on' : '') + '" data-act="pick:kind" data-v="' + esc(k) + '">' + esc(k) + '</button>').join('');
   const parkOpts = parkChipHtml(it.park || '');
@@ -1436,6 +1458,8 @@ function itemModal(t, item, pre) {
     '<div class="chipadd" id="kindAdd" hidden><input id="newKind" placeholder="새 구분 이름 (예: 카페)" enterkeyhint="done"><button type="button" class="btn sm" data-act="add:kind-save">추가</button></div></div>' +
     '<div class="field"><label>항목</label><input class="txt" id="iTitle" value="' + esc(it.title) + '" placeholder="예: 조당피정미소" autocomplete="off"></div>' +
     '<div class="field"><label>메모</label><input class="txt" id="iMemo" value="' + esc(it.memo) + '" placeholder="예: 옥빙수, 올래떡, 옥강정" autocomplete="off"></div>' +
+    '<div class="field"><label>이동시간</label><input class="txt" id="iMove" value="' + esc(it.moveTime || '') + '" placeholder="예: 1시간 30분 · 45분" autocomplete="off">' +
+    '<p class="hint">일정 탭 <b>항목</b> 오른쪽 <b>이동시간</b> 칸에 그대로 보입니다. 비워 두면 — 로 나옵니다.</p></div>' +
     '<div class="field"><label>주차</label><input class="txt" id="iPark" value="' + esc(it.park || '') + '" placeholder="주차장 이름 (예: 정선공영주차장)" autocomplete="off">' +
     '<div class="seg" id="iParkChips" style="margin-top:8px">' + parkOpts + '</div>' +
     '<div class="chipadd" id="parkAdd" hidden><input id="newPark" placeholder="새 주차 옵션 (예: 공영주차장)" enterkeyhint="done"><button type="button" class="btn sm" data-act="add:park-save">추가</button></div>' +
@@ -1462,7 +1486,7 @@ function readItemModal() {
   const parkEl = $('#iPark');
   return {
     date: $('#iDate').value, slot: m.slot, kind: m.kind, title: $('#iTitle').value.trim(),
-    memo: $('#iMemo').value.trim(), park: parkEl ? parkEl.value.trim() : (m.park || ''),
+    memo: $('#iMemo').value.trim(), moveTime: $('#iMove') ? $('#iMove').value.trim() : (m.item && m.item.moveTime) || '', park: parkEl ? parkEl.value.trim() : (m.park || ''),
     parkFee: $('#iParkFee').value.trim(), pack: splitPack($('#iPack').value),
     budget: $('#iBudget').value.trim(), spend: $('#iSpend').value.trim(),
   };
@@ -1584,7 +1608,7 @@ function settingsModal() {
     '<div class="set-sec"><h4>👨‍👩‍👧‍👦 가족 전체 공유</h4>' +
     '<p class="hint" style="margin:0 0 8px">' + (ST.family && ST.family.key ? '가족 공유 중 — 여행 <b>' + ST.trips.length + '개</b>가 링크 하나로 보입니다.' : '링크 하나로 지난 여행부터 모두 (가족은 보기 + 준비물 체크·사진 올리기만).') + '</p>' +
     '<button class="btn ghost sm" data-act="family:open">' + (ST.family && ST.family.key ? '가족 공유 링크 보기' : '👨‍👩‍👧‍👦 가족 공유 켜기') + '</button></div>' +
-    '<div class="set-sec" style="text-align:center;color:#a8b4c4;font-size:11.5px">여행 노트 · 버전 1.0 · 노현욱 님 전용</div>' +
+    '<div class="set-sec" style="text-align:center;color:#a8b4c4;font-size:11.5px">여행 노트 · 버전 1.1 · 빌드 ' + BUILD + ' · 노현욱 님 전용</div>' +
     '</div></div></div>');
 }
 
@@ -2042,10 +2066,7 @@ function act(name, el, e) {
 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
-  if (!el) {
-    if (e.target.classList && e.target.classList.contains('mask')) closeModal();
-    return;
-  }
+  if (!el) return;   /* 배경(마스크)을 잘못 눌러도 편집 창이 닫히지 않습니다 — ✕·취소·저장으로만 닫힘 */
   const name = el.dataset.act;
   if (name === 'pack:del') e.stopPropagation();
   act(name, el, e);
@@ -2292,7 +2313,7 @@ function shareTripFrom(raw) {
   const o = Object.assign({}, raw);
   o.items = (Array.isArray(raw.items) ? raw.items : []).map(i => ({
     id: i.id, date: i.date, slot: i.slot, kind: i.kind, title: i.title,
-    memo: i.memo || '', park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: Array.isArray(i.pack) ? i.pack : [],
+    memo: i.memo || '', moveTime: i.moveTime || '', park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: Array.isArray(i.pack) ? i.pack : [],
   }));
   delete o.budget; delete o.spend; delete o.share; delete o.r2;
   const trip = normTrip(o);
