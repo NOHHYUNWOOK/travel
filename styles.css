@@ -205,6 +205,8 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .rowacts .rb:hover{ color:var(--ink); background:#e8eef7; }
 .rowacts .rb:disabled{ opacity:.3; }
 .rowacts.always{ opacity:1; }
+.rowacts.always .rb{ color:#8496aa; background:#f1f5fb; }
+.rowacts.always .rb:hover{ color:#1e293b; background:#e8eef7; }
 .rowacts .rb.del:hover{ color:#b91c1c; background:#fef2f2; }
 .grid tfoot td{ background:#f8fafc; font-weight:800; }
 .grid .addrow td{ padding:4px 8px 6px; }
@@ -315,7 +317,7 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .mpk-h .m{ font-size:11.5px; color:var(--muted); font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:34vw; }
 .mpk-h .rb{ margin-left:auto; flex:0 0 auto; width:26px; height:26px; border-radius:8px; display:grid; place-items:center; font-size:12.5px; color:#93a3b8; background:#f4f7fb; }
 .mpk-acts{ margin-left:auto; flex:0 0 auto; display:flex; gap:4px; }
-.mpk-acts .rb{ margin-left:0; width:26px; height:26px; border-radius:8px; display:grid; place-items:center; font-size:12.5px; color:#93a3b8; background:#f4f7fb; }
+.mpk-acts .rb{ margin-left:0; width:26px; height:26px; border-radius:8px; display:grid; place-items:center; font-size:12.5px; color:#8496aa; background:#f1f5fb; }
 .mpk-acts .rb.del{ color:#c9a4a4; }
 .mpk-acts .rb.del:active{ color:#b91c1c; background:#fef2f2; }
 .mpk-f{ display:flex; align-items:center; gap:8px; margin-top:7px; }
