@@ -1268,8 +1268,11 @@ function mobileSchedule(t, variant) {
       hint = on
         ? '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">· <b>✎ 편집</b>으로 고치고(삭제는 편집 창에서), 왼쪽 <b>⠿</b> 를 끌면 순서가 바뀝니다.</p>'
         : '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">🔒 잠금 상태 — 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 항목을 고치거나 순서를 바꿀 수 있습니다.</p>';
+    } else if (variant === 'packing') {
+      hint = on
+        ? '<p style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">· 준비물을 눌러 체크하고, <b>＋ 준비물</b>·✕ 로 추가·빼기 합니다.</p>'
+        : '<p style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">🔒 잠금 상태 — <b>준비물 체크</b>는 지금도 됩니다. <b>추가·빼기</b>는 위 자물쇠(<b>🔒</b>)를 풀면 됩니다.</p>';
     } else {
-      hint = '<p style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">· 항목을 누르면 수정할 수 있습니다.</p>';
     }
   }
   return mobileDays(t, variant) + hint;
