@@ -30,7 +30,7 @@ function moveByOf(it) {
 function moveById(it) { const v = moveByOf(it); return MOVEBY.find(m => m.v === v) || MOVEBY[1]; }
 function moveByIcon(it) { return moveById(it).ic; }
 function moveByLabel(it) { return moveById(it).nm; }
-const BUILD = '2026-12-04e';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+const BUILD = '2026-12-04f';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
