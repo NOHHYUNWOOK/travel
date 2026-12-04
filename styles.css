@@ -146,6 +146,14 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .toolbar .lbl{ font-size:13px; color:var(--muted); font-weight:600; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .toolbar .btn{ flex:0 0 auto; }
 .toolbar .stat{ font-size:13px; font-weight:800; color:var(--ink2); font-variant-numeric:tabular-nums; }
+.toolbar .difftot{ font-size:14px; font-weight:800; margin-right:2px; font-variant-numeric:tabular-nums; }
+@media(max-width:819px){
+  /* 정산 탭 위 줄 — 폰에서는 예산·집행이 한 줄, 버튼이 다음 줄 (글자가 잘리지 않게) */
+  .toolbar.settletop{ flex-wrap:wrap; row-gap:7px; }
+  .toolbar.settletop .grow{ flex:1 1 100%; }
+  .toolbar.settletop .lbl{ white-space:normal; overflow:visible; text-overflow:clip; font-size:12.5px; }
+  .toolbar.settletop .difftot{ margin-right:auto; font-size:13px; }
+}
 
 /* progress */
 .prog{ height:6px; border-radius:99px; background:#e6ecf4; overflow:hidden; }
@@ -160,6 +168,23 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .badge.move{ background:var(--move-bg); color:var(--move-fg); border-color:var(--move-bd); }
 .badge.meal{ background:var(--meal-bg); color:var(--meal-fg); border-color:var(--meal-bd); }
 .badge.plan{ background:var(--plan-bg); color:var(--plan-fg); border-color:var(--plan-bd); }
+/* 정산 탭 — 구분을 그 자리에서 바꾸는 작은 선택 상자 (배지와 같은 색) */
+.kindsel{
+  font-size:12px; font-weight:800; line-height:1.1; padding:3px 4px 3px 7px; border-radius:7px;
+  border:1px solid var(--etc-bd); background:var(--etc-bg); color:var(--etc-fg); cursor:pointer; max-width:92px;
+  font-variant-numeric:tabular-nums;
+}
+.kindsel.k-meal{ background:var(--meal-bg); color:var(--meal-fg); border-color:var(--meal-bd); }
+.kindsel.k-move{ background:var(--move-bg); color:var(--move-fg); border-color:var(--move-bd); }
+.kindsel.k-plan{ background:var(--plan-bg); color:var(--plan-fg); border-color:var(--plan-bd); }
+.kindsel.mini{ font-size:11.5px; padding:2px 2px 2px 6px; max-width:78px; }
+.kindsel:focus{ outline:none; box-shadow:0 0 0 3px rgba(14,165,233,.16); }
+/* 💳 결제 — 일정이 아니라 가계부 결제에서 들어온 줄 */
+.exptag{
+  display:inline-block; margin-right:5px; padding:1px 5px; border-radius:6px; vertical-align:1px;
+  font-size:10px; font-weight:800; color:#0e7490; background:#e0f6fd; border:1px solid #bfe8f7; white-space:nowrap;
+}
+.money.na{ color:#c2ccd9; }
 
 /* ---------- schedule grid (PC) ---------- */
 .tabbody{ padding:14px 14px 30px; }
@@ -401,6 +426,18 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .lock .lk{ font-size:40px; filter:drop-shadow(0 8px 12px rgba(15,23,42,.12)); }
 .lock h3{ font-size:16px; }
 .lock p{ margin:0; font-size:13px; color:var(--muted); }
+/* 지문·생체인증 잠금 해제 (WebAuthn) */
+.biowrap{ display:flex; flex-direction:column; align-items:center; gap:6px; margin:2px 0 2px; }
+.btn.bio{
+  display:inline-flex; align-items:center; gap:7px; padding:11px 18px; border-radius:12px;
+  background:linear-gradient(180deg,#0ea5e9,#0284c7); color:#fff; font-size:14px; font-weight:800;
+  box-shadow:0 8px 18px -12px rgba(2,132,199,.9);
+}
+.btn.bio:active{ transform:translateY(1px); }
+.biotext{ font-size:11.5px; font-weight:700; color:#a8b4c4; text-decoration:underline; text-underline-offset:2px; }
+.biotext:hover{ color:#7b8ba3; }
+.bionote{ font-size:11.5px; color:#94a3b8; min-height:0; }
+.bionote.err{ color:#dc2626; }
 .pinform{ display:flex; gap:8px; margin-top:6px; }
 .pinform input{
   width:130px; text-align:center; letter-spacing:.32em; font-size:18px; font-weight:800; padding:10px 6px 10px 14px;
@@ -410,30 +447,76 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .shake{ animation:shake .32s; }
 @keyframes shake{ 0%,100%{transform:translateX(0)} 25%{transform:translateX(-6px)} 50%{transform:translateX(6px)} 75%{transform:translateX(-4px)} }
 
-/* ---------- settle stats (항목별·일자별 도넛) ---------- */
-.statgrid{ display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:14px; margin-top:16px; }
-@media(max-width:860px){ .statgrid{ grid-template-columns:minmax(0,1fr); gap:12px; } }
-.statcard{ background:#fff; border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:14px 16px 16px; min-width:0; }
-.stathead{ display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-bottom:8px; }
+/* ---------- settle stats (예산·실행 반반 비교 도넛) ---------- */
+.statsum{ display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin-top:16px; padding:9px 13px; max-width:520px;
+  background:#fff; border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); }
+.statsum .lb{ font-size:11.5px; font-weight:800; color:#64748b; white-space:nowrap; }
+.statsum .sbar{ flex:1 1 100px; min-width:64px; height:7px; border-radius:99px; background:#edf1f7; overflow:hidden; }
+.statsum .sbar i{ display:block; height:100%; border-radius:99px; background:linear-gradient(90deg,#38bdf8,#0ea5e9); }
+.statsum .sbar i.over{ background:linear-gradient(90deg,#fb7185,#dc2626); }
+.statsum .spct{ font-size:12px; font-weight:800; color:#0f172a; font-variant-numeric:tabular-nums; }
+.statsum .spct.over{ color:#dc2626; }
+.statsum .samt{ font-size:11.5px; font-weight:700; color:#94a3b8; font-variant-numeric:tabular-nums; }
+.statgrid{ display:grid; grid-template-columns:minmax(0,1fr); gap:14px; margin-top:10px; }
+.statcard{ background:#fff; border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:13px 16px 15px; min-width:0; }
+.stathead{ display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-bottom:6px; }
 .stathead h4{ font-size:14.5px; font-weight:800; color:var(--ink); margin:0; }
-.stathead .basis{ font-size:11px; font-weight:800; color:#475569; background:#f1f5fb; border:1px solid #e5ebf3; border-radius:7px; padding:3px 7px; }
-.stathead .statnote{ font-size:11px; font-weight:600; color:#94a3b8; }
-.statbody{ display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+.statcmp{ display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); }
+.cmpcol{ min-width:0; }
+.cmpcol + .cmpcol{ border-left:1px solid #e9eff7; padding-left:16px; margin-left:16px; }
+.cmph{ display:flex; align-items:center; gap:7px; margin:0 0 7px; }
+.cmph .basis{ font-size:10.5px; font-weight:800; border-radius:7px; padding:3px 7px; white-space:nowrap; }
+.cmph .b-budget{ color:#475569; background:#f1f5fb; border:1px solid #e5ebf3; }
+.cmph .b-spend{ color:#0369a1; background:#eef8ff; border:1px solid #d8edfb; }
+.cmph .csum{ margin-left:auto; font-size:12.5px; font-weight:800; color:#334155; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.cmpcol.is-empty .cmph .csum{ color:#b3bfcf; }
+/* 차액 줄 — 예산 − 실행. 남으면 초록, 넘으면 빨강 */
+.statdiff{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:10px; padding-top:10px; border-top:1px dashed #e6ecf4; }
+.statdiff .lb{ font-size:10.5px; font-weight:800; color:#8b98ab; letter-spacing:.02em; margin-right:1px; }
+.dchip{
+  display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border-radius:9px;
+  font-size:11.5px; font-weight:700; background:#f6f8fc; border:1px solid #e8eef6; color:#64748b;
+  font-variant-numeric:tabular-nums;
+}
+.dchip b{ font-weight:800; color:#475569; font-size:11px; }
+.dchip .dv{ font-weight:800; }
+.dchip.good{ background:#eefaf1; border-color:#d3f0dd; color:#15803d; }
+.dchip.good b{ color:#166534; }
+.dchip.good .dv{ color:#15803d; }
+.dchip.over{ background:#fef2f2; border-color:#fbdada; color:#dc2626; }
+.dchip.over b{ color:#b91c1c; }
+.dchip.over .dv{ color:#dc2626; }
+.dchip.even{ background:#f6f8fc; border-color:#e8eef6; color:#94a3b8; }
+.dchip.total{ margin-left:auto; font-weight:800; }
+.dchip.total b{ color:#334155; }
+.cmpbody{ display:flex; align-items:center; gap:12px; }
 .donutwrap{ flex:0 0 auto; }
 .donut{ display:block; width:146px; height:146px; }
-.statleg{ flex:1 1 168px; min-width:0; display:flex; flex-direction:column; gap:6px; }
+.cmpbody .donut{ width:128px; height:128px; }
+.statleg{ flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px; }
 .lgrow{ display:flex; align-items:center; gap:7px; font-size:12.5px; line-height:1.2; }
 .lgrow i{ width:9px; height:9px; border-radius:3px; flex:0 0 auto; }
 .lgrow .nm{ font-weight:700; color:#334155; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lgrow .amt{ margin-left:auto; font-weight:800; color:var(--ink); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .lgrow .pc{ flex:0 0 38px; text-align:right; font-size:11.5px; font-weight:700; color:#94a3b8; font-variant-numeric:tabular-nums; }
+.lgrow.zero i{ opacity:.28; }
 .lgrow.zero .nm{ color:#8fa0b6; font-weight:600; }
 .lgrow.zero .amt{ color:#c2ccd9; font-weight:700; }
 @media(max-width:860px){
-  .statcard{ padding:13px 13px 15px; }
-  .statbody{ gap:10px; }
-  .donutwrap{ margin:0 auto; }
-  .statleg{ flex:1 1 100%; }
+  .statsum{ margin-top:12px; padding:8px 11px; gap:7px; }
+  .statgrid{ gap:12px; margin-top:9px; }
+  .statcard{ padding:12px 13px 14px; }
+  .statcmp{ grid-template-columns:minmax(0,1fr); }
+  .cmpcol + .cmpcol{ border-left:0; border-top:1px solid #eef2f7; padding-left:0; margin-left:0; padding-top:11px; margin-top:11px; }
+  .cmpbody{ gap:10px; }
+  .cmpbody .donut{ width:112px; height:112px; }
+  .lgrow{ font-size:12px; gap:6px; }
+  .lgrow .pc{ flex:0 0 34px; font-size:11px; }
+  .statdiff{ gap:5px; margin-top:8px; padding-top:8px; }
+  .statdiff .lb{ flex:0 0 100%; margin-bottom:1px; }
+  .dchip{ padding:3px 7px; font-size:11px; }
+  .dchip b{ font-size:10.5px; }
+  .dchip.total{ margin-left:0; }
 }
 
 /* ---------- gallery ---------- */

@@ -128,7 +128,8 @@ function blankTrip(title, start, end) {
   return { id: uid('t'), title: title || '새 여행', start: start, end: end, items: [], packExtra: [], packCheck: {}, created: Date.now(), updated: Date.now() };
 }
 function normItem(o) {
-  return {
+  const exp = o.spendOnly === true || o.isExpense === true;
+  const it = {
     id: o.id || uid('it'),
     date: o.date || todayStr(),
     slot: SLOTS.indexOf(o.slot) >= 0 ? o.slot : '오전',
@@ -143,6 +144,11 @@ function normItem(o) {
     budget: o.budget == null ? '' : String(o.budget),
     spend: o.spend == null ? '' : String(o.spend),
   };
+  /* 결제건 행 — 일정·주차·준비물 탭에는 나오지 않고 정산 탭과 정산 통계에만 들어갑니다 */
+  if (exp) it.spendOnly = true;
+  if (o.sourceRowId != null && o.sourceRowId !== '') it.sourceRowId = String(o.sourceRowId);
+  if (o.card) it.card = String(o.card);
+  return it;
 }
 function normTrip(o) {
   if (!o || typeof o !== 'object') return null;
@@ -309,7 +315,7 @@ function newShareId() {
 function shareSnapshot(t) {
   return {
     v: 1, id: t.id, title: t.title, start: t.start, end: t.end,
-    items: (t.items || []).map(i => ({
+    items: (t.items || []).filter(i => !isExp(i)).map(i => ({
       id: i.id, date: i.date, slot: i.slot, kind: i.kind, title: i.title,
       memo: i.memo || '', moveTime: i.moveTime || '', moveBy: moveByOf(i), park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: (i.pack || []).slice(),
     })),
@@ -492,7 +498,7 @@ function familyBase() {
 function familyTripSnap(t) {
   return {
     id: t.id, title: t.title, start: t.start, end: t.end,
-    items: (t.items || []).map(i => ({
+    items: (t.items || []).filter(i => !isExp(i)).map(i => ({
       id: i.id, date: i.date, slot: i.slot, kind: i.kind, title: i.title,
       memo: i.memo || '', moveTime: i.moveTime || '', moveBy: moveByOf(i), park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: (i.pack || []).slice(),
     })),
@@ -631,12 +637,15 @@ function yearList() {
 function tripsOfYear(y) { return ST.trips.filter(t => parseDate(t.start).getFullYear() === y).sort((a, b) => a.start < b.start ? -1 : a.start > b.start ? 1 : 0); }
 function currentTrip() { return ST.trips.find(t => t.id === UI.tripId) || null; }
 function findItem(t, id) { return t.items.find(i => i.id === id) || null; }
-function groupsOf(t) {
+/* 결제건 행(정산 전용) — 일정 탭·주차 탭·준비물 탭에서는 감춥니다 */
+function isExp(it) { return !!(it && (it.spendOnly || it.isExpense)); }
+function groupsOf(t, withExp) {
+  const items = withExp ? t.items : t.items.filter(i => !isExp(i));
   const dates = new Set(dateRange(t.start, t.end));
-  t.items.forEach(i => dates.add(i.date));
+  items.forEach(i => dates.add(i.date));
   return Array.from(dates).sort().map(d => ({
     date: d,
-    slots: SLOTS.map(s => ({ slot: s, items: t.items.filter(i => i.date === d && i.slot === s) })),
+    slots: SLOTS.map(s => ({ slot: s, items: items.filter(i => i.date === d && i.slot === s) })),
   }));
 }
 function packNames(t) {
@@ -1182,6 +1191,14 @@ function pcTable() {
 }
 function kindClass(k) { return k === '이동' ? 'move' : k === '식사' ? 'meal' : k === '일정' ? 'plan' : 'etc'; }
 function badge(k) { return '<span class="badge ' + kindClass(k) + '">' + esc(k) + '</span>'; }
+/* 정산 탭의 구분 칸 — 누르면 그 자리에서 식사·일정·숙박·이동으로 바꿉니다 (통계도 바로 따라감) */
+function kindSelect(it, cls) {
+  const cur = String(it.kind || '');
+  const list = ['식사', '일정', '숙박', '이동'];
+  if (cur && list.indexOf(cur) < 0) list.push(cur);
+  return '<select class="kindsel k-' + kindClass(cur) + (cls ? ' ' + cls : '') + '" data-kindsel="' + it.id + '" aria-label="' + esc(it.title) + ' 구분">' +
+    list.map(k => '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(k) + '</option>').join('') + '</select>';
+}
 function isMobileView() {
   try {
     return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || window.innerWidth < 820;
@@ -1260,7 +1277,7 @@ function tableHtml(t, variantIn) {
   /* 주차·준비물 탭은 ✎ 편집 버튼이 없어져 열 자체를 만들지 않고(칸에 바로 입력·행을 눌러 편집 창),
      관리 열은 일정 탭의 ⠿ 순서 손잡이 하나뿐입니다. 잠금(🔒)이면 어느 탭이든 열이 없습니다 */
   const hasActCol = variant === 'schedule' && !readOnly && editOn;   /* ⠿ 순서 손잡이만 있는 슬림 열 */
-  const groups = groupsOf(t);
+  const groups = groupsOf(t, variant === 'settle');
   const cols = COLS[variant] || [];
   const heads = [{ key: 'date', label: '일정', cls: 'c-date', span: 2 },
     { key: 'kind', label: '구분', cls: 'c-kind' }, { key: 'title', label: '항목', cls: '' }]
@@ -1284,7 +1301,7 @@ function tableHtml(t, variantIn) {
     rows.forEach((r, idx) => {
       /* 잠금을 풀었을 때는 일정·주차 행 아무 데나 눌러 그 항목 편집 창이 열립니다 —
          안쪽의 주차요금 입력·주차장 이름·📍 지도 링크 클릭은 그대로 통과시킵니다(클릭 처리부에서 걸러 냄) */
-      const rowTap = r.item && !readOnly && editOn && (variant === 'schedule' || variant === 'park' || variant === 'packing');
+      const rowTap = r.item && !readOnly && editOn && (variant === 'schedule' || variant === 'park' || variant === 'packing' || variant === 'settle');
       h += '<tr' + (r.item ? ' data-id="' + r.item.id + '"' : '') + (rowTap ? ' data-act="item:edit"' : '') + (idx === 0 ? ' class="daytop"' : '') + '>';
       if (idx === 0) h += '<td class="datecell" rowspan="' + rows.length + '">' + dNum(g.date) + '<span class="dw">(' + dDayName(g.date) + ')</span></td>';
       if (idx === 0 || rows[idx - 1].slot !== r.slot) h += '<td class="slotcell" rowspan="' + spans[r.slot] + '">' + r.slot + '</td>';
@@ -1298,7 +1315,9 @@ function tableHtml(t, variantIn) {
       /* 항목 아래 비고 줄은 메모만 — 주차는 🅿️ 주차 탭에서 봅니다 */
       const preview = (variant === 'schedule') && it.memo
         ? '<span class="tsub">' + esc(it.memo) + '</span>' : '';
-      h += '<td class="c-kind">' + badge(it.kind) + '</td><td class="tcell">' + esc(it.title) + preview + '</td>';
+      const expTag = (variant === 'settle' && isExp(it)) ? '<span class="exptag">💳 결제</span>' : '';
+      h += '<td class="c-kind">' + (variant === 'settle' ? kindSelect(it) : badge(it.kind)) + '</td>' +
+        '<td class="tcell">' + expTag + esc(it.title) + preview + '</td>';
       if (variant === 'memo') h += '<td>' + ((readOnly || !editOn)
         ? (it.memo ? '<span class="roc roc-memo">' + esc(it.memo) + '</span>' : '<span style="color:#c6d3e2">—</span>')
         : '<textarea class="cell-input cell-memo" data-memo="' + it.id + '" rows="1" placeholder="메모">' + esc(it.memo) + '</textarea>') + '</td>';
@@ -1320,9 +1339,10 @@ function tableHtml(t, variantIn) {
         const b = moneyVal(it.budget), s = moneyVal(it.spend);
         if (b != null) { sumB += b; hasMoney = true; }
         if (s != null) { sumS += s; hasMoney = true; }
-        h += '<td class="c-money">' + moneyInput(it, 'budget', '–') + '</td>' +
+        /* 결제건 행은 예산 없이 집행만 있는 줄 — 예산·차액 칸은 비워 둡니다 */
+        h += '<td class="c-money">' + (isExp(it) ? '<span class="money na">–</span>' : moneyInput(it, 'budget', '–')) + '</td>' +
           '<td class="c-money">' + moneyInput(it, 'spend', '–') + '</td>' +
-          '<td class="c-money">' + diffSpan(d) + '</td>';
+          '<td class="c-money">' + (isExp(it) ? '<span class="money na">–</span>' : diffSpan(d)) + '</td>';
       }
       if (hasActCol) {
         /* 일정 탭 — 순서를 바꾸는 ⠿ 손잡이만 (수정·삭제는 행을 눌러 편집 창에서) */
@@ -1362,7 +1382,7 @@ function mobileDays(t, variantIn) {
   const readOnly = variantIn === 'ref' || shareMode();
   const variant = variantIn === 'ref' ? 'schedule' : variantIn;
   const editOn = editMode();
-  const groups = groupsOf(t);
+  const groups = groupsOf(t, variant === 'settle');
   const chk = packChecks(t);
   return groups.map(g => {
     const cnt = g.slots.reduce((n, s) => n + s.items.length, 0);
@@ -1400,10 +1420,11 @@ function mobileDays(t, variantIn) {
         else if (variant === 'settle') {
           const b = moneyVal(it.budget), s2 = moneyVal(it.spend);
           sub = (b == null && s2 == null) ? '' : '<span class="sub">' + (b != null ? '예산 ' + fmtWon(b) : '') + (b != null && s2 != null ? ' · ' : '') + (s2 != null ? '집행 ' + fmtWon(s2) : '') + '</span>';
-          mv = diffSpan(diffOf(it));
+          mv = isExp(it) ? '<span class="money na">–</span>' : diffSpan(diffOf(it));
         } else mv = readOnly ? '' : '<span style="color:#c6d3e2;font-size:16px">›</span>';
-        h += '<div class="mrow"' + (readOnly ? '' : ' data-act="item:edit" data-id="' + it.id + '"') + '>' + badge(it.kind) +
-          '<div class="mt">' + esc(it.title) + sub + '</div>' +
+        h += '<div class="mrow' + (isExp(it) ? ' exp' : '') + '"' + (readOnly ? '' : ' data-act="item:edit" data-id="' + it.id + '"') + '>' +
+          (variant === 'settle' && !readOnly ? kindSelect(it, 'mini') : badge(it.kind)) +
+          '<div class="mt">' + (isExp(it) ? '<span class="exptag">💳 결제</span>' : '') + esc(it.title) + sub + '</div>' +
           '<div class="mv' + (variant === 'memo' ? ' memo' : '') + '">' + mv + '</div></div>';
       });
     });
@@ -1499,23 +1520,26 @@ function statCatOf(kind) {
   if (l === 'in' || l === 'out' || k === '체' || /체크|숙박|숙소|호텔|콘도|펜션|리조트|숙/.test(k)) return '숙박';
   return '일정';
 }
-/* 금액 기준 — 집행이 적혀 있으면 집행, 아직 없으면 예산. 정산 탭 위의 합계와 같은 숫자를 씁니다 */
-function statBasis(t) {
-  let s = 0, b = 0;
-  t.items.forEach(it => { const sv = moneyVal(it.spend); if (sv != null) s += sv; const bv = moneyVal(it.budget); if (bv != null) b += bv; });
-  if (s > 0) return { key: 'spend', label: '집행', note: '' };
-  if (b > 0) return { key: 'budget', label: '예산', note: '아직 집행이 없어 예산으로 계산' };
-  return { key: 'spend', label: '집행', note: '아직 적힌 금액이 없습니다' };
+/* 예산 합계와 실행(집행) 합계 — 두 기준을 따로 모아 나란히 비교합니다 */
+function statSums(t) {
+  let b = 0, s = 0;
+  t.items.forEach(it => {
+    const bv = moneyVal(it.budget); if (bv != null) b += bv;
+    const sv = moneyVal(it.spend); if (sv != null) s += sv;
+  });
+  return { b: b, s: s };
 }
 function statDayLabel(i, date) {
   const p = String(date || '').split('-').map(Number);
   return (i + 1) + '일차 (' + (p[1] || '') + '/' + (p[2] || '') + ')';
 }
-/* SVG 도넛 — 조각이 0인 칸은 그리지 않고, 가운데에 합계를 적습니다 */
-function donutSvg(segs, total) {
+/* SVG 도넛 — 조각이 0인 칸은 그리지 않고, 가운데에 합계를 적습니다.
+   금액이 아직 없으면 회색 빈 링에 「집행 없음 · ₩0」을 적어 두고, 나중에 금액이 채워지면 그대로 차오릅니다. */
+function donutSvg(segs, total, emptyNote) {
   const R = 45, C = 2 * Math.PI * R;
+  const empty = !(total > 0);
   let off = 0;
-  const rings = segs.filter(x => x.v > 0).map(x => {
+  const rings = empty ? '' : segs.filter(x => x.v > 0).map(x => {
     const len = C * (x.v / total);
     const dash = Math.max(len - 1.5, 0.8);
     const el = '<circle cx="60" cy="60" r="' + R + '" fill="none" stroke="' + x.c + '" stroke-width="17" ' +
@@ -1524,14 +1548,17 @@ function donutSvg(segs, total) {
     off += len;
     return el;
   }).join('');
-  return '<svg class="donut" viewBox="0 0 120 120" role="img" aria-label="금액 비율 도넛 차트">' +
-    '<circle cx="60" cy="60" r="' + R + '" fill="none" stroke="#eef2f7" stroke-width="17"/>' + rings +
-    '<text x="60" y="57" text-anchor="middle" font-size="8.5" fill="#94a3b8">합계</text>' +
-    '<text x="60" y="70" text-anchor="middle" font-size="' + (fmtWon(total || 0).length > 9 ? 9.5 : 11) + '" font-weight="800" fill="#1e293b">' + esc(fmtWon(total || 0)) + '</text>' +
+  const cap = fmtWon(total || 0);
+  return '<svg class="donut' + (empty ? ' is-empty' : '') + '" viewBox="0 0 120 120" role="img" aria-label="금액 비율 도넛 차트">' +
+    '<circle cx="60" cy="60" r="' + R + '" fill="none" stroke="' + (empty ? '#e6ebf2' : '#eef2f7') + '" stroke-width="17"/>' + rings +
+    '<text x="60" y="57" text-anchor="middle" font-size="8.5" fill="#94a3b8">' + esc(empty ? (emptyNote || '금액 없음') : '합계') + '</text>' +
+    '<text x="60" y="70" text-anchor="middle" font-size="' + (cap.length > 9 ? 9.5 : 11) + '" font-weight="800" fill="' + (empty ? '#b3bfcf' : '#1e293b') + '">' + esc(cap) + '</text>' +
     '</svg>';
 }
-function statPanel(title, segs, basis) {
+/* 한 기준(예산 또는 실행)의 도넛 + 범례 한 칸 */
+function statCol(segs, key, label) {
   const total = segs.reduce((n, x) => n + x.v, 0);
+  const empty = !(total > 0);
   const rows = segs.map(x => {
     const pct = total > 0 && x.v > 0 ? (x.v / total * 100) : 0;
     const ptxt = pct ? (pct >= 10 ? Math.round(pct) : (Math.round(pct * 10) / 10)) + '%' : '';
@@ -1540,41 +1567,85 @@ function statPanel(title, segs, basis) {
       '<span class="amt">' + (x.v > 0 ? fmtWon(x.v) : '–') + '</span>' +
       '<span class="pc">' + ptxt + '</span></div>';
   }).join('');
-  return '<section class="statcard"><div class="stathead"><h4>' + title + '</h4>' +
-    '<span class="basis">' + basis.label + ' 기준</span>' + (basis.note ? '<span class="statnote">' + basis.note + '</span>' : '') + '</div>' +
-    '<div class="statbody"><div class="donutwrap">' + donutSvg(segs, total) + '</div><div class="statleg">' + rows + '</div></div></section>';
+  return '<div class="cmpcol cmp-' + key + (empty ? ' is-empty' : '') + '">' +
+    '<div class="cmph"><span class="basis b-' + key + '">' + label + ' 기준</span>' +
+    '<span class="csum">' + fmtWon(total) + '</span></div>' +
+    '<div class="cmpbody"><div class="donutwrap">' + donutSvg(segs, total, label + ' 없음') + '</div>' +
+    '<div class="statleg">' + rows + '</div></div></div>';
+}
+/* 차액 — 예산 − 실행. 남으면 초록(절감), 넘으면 빨강(초과)으로 한 줄에 모아 보여 줍니다 */
+function statDiffText(d) {
+  if (!d) return '<span class="dv">₩0</span>';
+  return '<span class="dv">' + (d > 0 ? '남음 ' + fmtWon(d) : '초과 ' + fmtWon(-d)) + '</span>';
+}
+function statDiffRow(bSegs, sSegs) {
+  const rows = bSegs.map((b, i) => ({ n: b.n, d: (b.v || 0) - ((sSegs[i] && sSegs[i].v) || 0) }));
+  const tot = rows.reduce((n, x) => n + x.d, 0);
+  const cls = d => d > 0 ? 'good' : d < 0 ? 'over' : 'even';
+  return '<div class="statdiff"><span class="lb">차액</span>' +
+    rows.map(x => '<span class="dchip ' + cls(x.d) + '"><b>' + esc(x.n) + '</b>' + statDiffText(x.d) + '</span>').join('') +
+    '<span class="dchip total ' + cls(tot) + '"><b>합계</b>' + statDiffText(tot) + '</span></div>';
+}
+function statPanel(title, bSegs, sSegs) {
+  return '<section class="statcard"><div class="stathead"><h4>' + title + '</h4></div>' +
+    '<div class="statcmp">' + statCol(bSegs, 'budget', '예산') + statCol(sSegs, 'spend', '실행') + '</div>' +
+    statDiffRow(bSegs, sSegs) + '</section>';
+}
+/* 통계 위 한 줄 — 예산 총액 대비 실행 총액과 진행률 */
+function statCompareBar(t) {
+  const { b, s } = statSums(t);
+  const known = b > 0;
+  const pct = known ? Math.round(s / b * 100) : 0;
+  const over = known && s > b;
+  const w = known ? Math.max(0, Math.min(100, pct)) : 0;
+  return '<div class="statsum"><span class="lb">예산 대비 실행</span>' +
+    '<div class="sbar"><i class="' + (over ? 'over' : '') + '" style="width:' + w + '%"></i></div>' +
+    '<span class="spct' + (over ? ' over' : '') + '">' + (known ? pct + '%' : '–') + '</span>' +
+    '<span class="samt">' + fmtWon(s) + ' / ' + fmtWon(b) + '</span></div>';
+}
+function statCatSegs(t, key) {
+  const catSum = {}; STAT_CATS.forEach(c => { catSum[c] = 0; });
+  t.items.forEach(it => { const n = moneyVal(it[key]); if (n != null) catSum[statCatOf(it.kind)] += n; });
+  return STAT_CATS.map(c => ({ n: c, v: catSum[c], c: STAT_COLORS[c] }));
+}
+function statDaySegs(t, key) {
+  const segs = groupsOf(t, true).map((g, i) => ({ n: statDayLabel(i, g.date), v: 0, c: STAT_DAY_COLORS[i % STAT_DAY_COLORS.length], date: g.date }));
+  const byDate = {}; segs.forEach(x => { byDate[x.date] = x; });
+  t.items.forEach(it => { const n = moneyVal(it[key]); const x = byDate[it.date]; if (x && n != null) x.v += n; });
+  return segs;
 }
 function settleStats(t) {
-  const basis = statBasis(t);
-  const val = it => { const n = moneyVal(it[basis.key]); return n == null ? 0 : n; };
-  const catSum = {}; STAT_CATS.forEach(c => { catSum[c] = 0; });
-  t.items.forEach(it => { catSum[statCatOf(it.kind)] += val(it); });
-  const catSegs = STAT_CATS.map(c => ({ n: c, v: catSum[c], c: STAT_COLORS[c] }));
-  const gs = groupsOf(t);
-  const daySegs = gs.map((g, i) => ({ n: statDayLabel(i, g.date), v: 0, c: STAT_DAY_COLORS[i % STAT_DAY_COLORS.length], date: g.date }));
-  const byDate = {}; daySegs.forEach(x => { byDate[x.date] = x; });
-  t.items.forEach(it => { const x = byDate[it.date]; if (x) x.v += val(it); });
-  return '<div class="statgrid">' + statPanel('항목별 통계', catSegs, basis) + statPanel('일자별 통계', daySegs, basis) + '</div>';
+  return statCompareBar(t) + '<div class="statgrid">' +
+    statPanel('항목별 통계', statCatSegs(t, 'budget'), statCatSegs(t, 'spend')) +
+    statPanel('일자별 통계', statDaySegs(t, 'budget'), statDaySegs(t, 'spend')) + '</div>';
 }
 
 /* ---------------- settle tab ---------------- */
+function settleLockHtml() {
+  return '<div class="tabbody"><div class="lock" id="lockBox"><span class="lk">🔒</span><h3>정산은 잠겨 있습니다</h3>' +
+    '<p>지문으로 바로 열거나, 비밀번호 4자리를 넣어 주세요.</p>' +
+    '<div class="biowrap" id="bioWrap">' +
+      '<button class="btn bio" id="bioBtn" data-act="bio:open" hidden>👆 지문으로 열기</button>' +
+      '<button class="btn bio" id="bioReg" data-act="bio:register" hidden>👆 이 기기에 지문 등록</button>' +
+      '<button class="biotext" id="bioForget" data-act="bio:forget" hidden>지문 등록 지우기</button>' +
+      '<p class="bionote" id="bioNote"></p>' +
+    '</div>' +
+    '<form class="pinform" data-act="settle:form"><input id="pin" type="password" inputmode="numeric" maxlength="4" placeholder="••••" aria-label="비밀번호">' +
+    '<button class="btn primary" type="submit">열기</button></form>' +
+    '<p style="font-size:11.5px;color:#a8b4c4;margin-top:2px">이 탭만 잠깁니다 — 일정(메모 포함)·주차·준비물은 그대로 보입니다.</p></div></div>';
+}
 function settleTab(t) {
-  if (!UI.settled) {
-    return '<div class="tabbody"><div class="lock" id="lockBox"><span class="lk">🔒</span><h3>정산은 잠겨 있습니다</h3>' +
-      '<p>비밀번호 4자리를 입력하면 예산·집행·차액을 볼 수 있습니다.</p>' +
-      '<form class="pinform" data-act="settle:form"><input id="pin" type="password" inputmode="numeric" maxlength="4" placeholder="••••" aria-label="비밀번호">' +
-      '<button class="btn primary" type="submit">열기</button></form>' +
-      '<p style="font-size:11.5px;color:#a8b4c4;margin-top:2px">이 탭만 잠깁니다 — 일정(메모 포함)·주차·준비물은 그대로 보입니다.</p></div></div>';
-  }
+  if (!UI.settled) { setTimeout(bioPaint, 0); return settleLockHtml(); }
   const items = t.items;
   let sumB = 0, sumS = 0, any = false;
   items.forEach(it => { const b = moneyVal(it.budget), s = moneyVal(it.spend); if (b != null) { sumB += b; any = true; } if (s != null) { sumS += s; any = true; } });
   const diff = any ? sumS - sumB : null;
-  const head = '<div class="toolbar"><div class="grow"><span class="lbl">예산 <b style="color:#334155">' + fmtWon(any ? sumB : null) + '</b> · 집행 <b style="color:#334155">' + fmtWon(any ? sumS : null) + '</b></span></div>' +
-    '<span style="font-size:14px;font-weight:800;margin-right:6px">' + (diff == null ? '' : diffSpan(diff)) + '</span>' +
+  const head = '<div class="toolbar settletop"><div class="grow"><span class="lbl">예산 <b style="color:#334155">' + fmtWon(any ? sumB : null) + '</b> · 집행 <b style="color:#334155">' + fmtWon(any ? sumS : null) + '</b></span></div>' +
+    '<span class="difftot">' + (diff == null ? '' : diffSpan(diff)) + '</span>' +
+    '<button class="btn primary sm" data-act="exp:new">＋ 결제 추가</button>' +
     '<button class="btn ghost sm" data-act="settle:lock">🔒 잠그기</button></div>';
   return head + '<div class="tabbody">' + grid(t, 'settle') + settleStats(t) +
-    '<p style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">· 예산·집행 칸의 <b>=</b> 를 누르면 <code>=12000+3500</code> 처럼 더해서 넣을 수 있습니다. 차액은 <b>집행 − 예산</b> 이고, 남으면 <span style="color:#2563eb;font-weight:800">파랑</span>·초과하면 <span style="color:#dc2626;font-weight:800">빨강</span>입니다.<br>· 통계는 정산의 <b>집행</b>(아직 없으면 예산) 금액을 구분별·날짜별로 묶었습니다 — <b>In·Out·체크인·체크아웃</b>은 <b>숙박</b>, 그 밖의 구분은 <b>일정</b>에 들어갑니다. 주차요금은 주차 탭 합계에서 따로 봅니다.</p></div>';
+    '<p style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">· 행을 누르면 편집 창 — <b>결제건</b>은 날짜·구분·가맹점·금액을 고치거나 지우고, <b>일정 항목</b>은 <b>집행 비우기</b>로 일정은 두고 실행 금액만 지웁니다. 구분 칸의 <b>식사▾</b>로 표에서 바로 바꿔도 통계가 따라갑니다.<br>· 예산·집행 칸의 <b>=</b>는 <code>=12000+3500</code> 처럼 더해서 넣습니다. 표의 차액은 <b>집행 − 예산</b>(남으면 파랑·초과는 빨강), 통계 아래 <b>차액</b> 줄은 <b>예산 − 실행</b>을 남음(초록)/초과(빨강)로 적습니다. 여행 기간 결제는 매일 밤 가계부에서 결제건별 한 줄씩 자동으로 들어옵니다.</p></div>';
 }
 
 /* ---------------- gallery tab (구현: gallery.js) ---------------- */
@@ -1684,7 +1755,7 @@ function parkOptDelete(v) {
     } },
   });
 }
-function itemModal(t, item, pre) {
+function itemModal(t, item, pre, fromSettle) {
   const isNew = !item;
   const it = item || { date: (pre && pre.date) || t.start, slot: (pre && pre.slot) || '오전', kind: '일정', title: '', memo: '', moveTime: '', park: '', parkFee: '', pack: [], budget: '', spend: '' };
   const dates = groupsOf(t).map(g => g.date);
@@ -1720,11 +1791,13 @@ function itemModal(t, item, pre) {
     '<div class="two"><div class="field"><label>예산</label><div class="minput" style="justify-content:flex-start"><input class="txt" id="iBudget" value="' + esc(it.budget) + '" inputmode="decimal" placeholder="0" style="text-align:left;max-width:none"><button type="button" class="eq" data-act="money:eq2" data-f="iBudget">=</button></div></div>' +
     '<div class="field"><label>집행</label><div class="minput" style="justify-content:flex-start"><input class="txt" id="iSpend" value="' + esc(it.spend) + '" inputmode="decimal" placeholder="0" style="text-align:left;max-width:none"><button type="button" class="eq" data-act="money:eq2" data-f="iSpend">=</button></div></div></div>' +
     '</div>' +
-    '<div class="mfoot">' + (isNew ? '<div class="spacer"></div>' : '<button class="btn danger delbig" data-act="item:del" data-id="' + it.id + '" title="이 항목을 지웁니다 (5초 실행 취소)">🗑 삭제</button><div class="spacer"></div>') +
+    '<div class="mfoot">' + (isNew ? '<div class="spacer"></div>'
+      : (fromSettle && moneyVal(it.spend) != null ? '<button class="btn ghost" data-act="item:clearspend" data-id="' + it.id + '" title="일정은 그대로 두고 실행 금액만 지웁니다">집행 비우기</button><div class="spacer"></div>'
+        : '<button class="btn danger delbig" data-act="item:del" data-id="' + it.id + '" title="이 항목을 지웁니다 (5초 실행 취소)">🗑 삭제</button><div class="spacer"></div>')) +
     '<button class="btn ghost" data-act="modal:close">취소</button>' +
     '<button class="btn primary" data-act="item:save" data-id="' + (it.id || '') + '">' + (isNew ? '추가' : '저장') + '</button></div>' +
     '</div></div>');
-  UI.itemModal = { trip: t, item: it, isNew: isNew, slot: it.slot, kind: it.kind, park: it.park || '', moveBy: moveByOf(it) };
+  UI.itemModal = { trip: t, item: it, isNew: isNew, slot: it.slot, kind: it.kind, park: it.park || '', moveBy: moveByOf(it), fromSettle: !!fromSettle };
   setTimeout(() => { const el = $('#iTitle'); if (el) el.focus(); }, 60);
 }
 
@@ -1758,6 +1831,70 @@ function saveItemModal() {
   toast(m.isNew ? '항목을 추가했습니다' : '저장했습니다');
 }
 
+/* ---------------- 결제건(정산 전용 행) 추가·수정 ----------------
+   가계부 결제 한 건이 한 줄로 들어옵니다(spendOnly). 일정 탭에는 나오지 않고
+   정산 탭과 정산 통계에만 잡히며, 여기서 구분·날짜·금액을 직접 고칠 수 있습니다. */
+function guessKind(str) {
+  const s = String(str || '');
+  if (/주유|주차|톨게이트|하이패스|기차|KTX|SRT|버스|택시|렌트|셔틀|휴게소|충전|주차장/.test(s)) return '이동';
+  if (/호텔|콘도|펜션|리조트|숙소|모텔|게스트|체크인|숙박/.test(s)) return '숙박';
+  if (/식당|식사|조식|중식|석식|카페|커피|베이커리|빵|치킨|피자|국밥|분식|편의점|마트|푸드|고기|참숯|호프|주점|아이스|빙수|급식/.test(s)) return '식사';
+  return '일정';
+}
+function slotNow() { return new Date().getHours() < 12 ? '오전' : '오후'; }
+function expDefaultDate(t) {
+  const today = todayStr();
+  return (today >= t.start && today <= t.end) ? today : t.start;
+}
+function expenseModal(t, item, pre) {
+  const isNew = !item;
+  const it = item || { date: (pre && pre.date) || expDefaultDate(t), slot: (pre && pre.slot) || slotNow(), kind: '일정', title: '', memo: '', spend: '' };
+  const days = dateRange(t.start, t.end);
+  const kindOpts = ['식사', '일정', '숙박', '이동'].map(k => '<button type="button" class="sg' + (k === it.kind ? ' on' : '') + '" data-act="pick:kind" data-v="' + k + '">' + k + '</button>').join('');
+  openLayer('<div class="mask" data-mask><div class="modal" role="dialog" aria-modal="true">' +
+    '<div class="mhead"><h3>' + (isNew ? '결제 추가' : '결제 수정') + '</h3><button class="iconbtn ghost" data-act="modal:close">✕</button></div>' +
+    '<div class="mbody">' +
+    '<div class="two"><div class="field"><label>날짜</label><select class="txt" id="iDate">' +
+    days.map((d, i) => '<option value="' + d + '"' + (d === it.date ? ' selected' : '') + '>' + (i + 1) + '일차 · ' + dLabel(d) + '</option>').join('') + '</select></div>' +
+    '<div class="field"><label>오전 / 오후</label><div class="seg" id="iSlot">' +
+    SLOTS.map(s2 => '<button type="button" class="sg' + (s2 === it.slot ? ' on' : '') + '" data-act="pick:slot" data-v="' + s2 + '">' + s2 + '</button>').join('') + '</div></div></div>' +
+    '<div class="field"><label>구분</label><div class="seg" id="iKind">' + kindOpts + '</div>' +
+    '<p class="hint">가맹점 이름을 적으면 구분을 알아서 골라 둡니다 — 눌러서 바꾸면 통계에 바로 반영됩니다.</p></div>' +
+    '<div class="field"><label>가맹점 · 항목</label><input class="txt" id="iTitle" value="' + esc(it.title) + '" placeholder="예: 하이원리조트 카페" autocomplete="off"></div>' +
+    '<div class="field"><label>메모</label><input class="txt" id="iMemo" value="' + esc(it.memo) + '" placeholder="예: 결제 14:32 · 삼성카드" autocomplete="off"></div>' +
+    '<div class="field"><label>집행 금액</label><div class="minput" style="justify-content:flex-start"><input class="txt" id="iSpend" value="' + esc(it.spend) + '" inputmode="decimal" placeholder="0" style="text-align:left;max-width:none" aria-label="집행 금액"><button type="button" class="eq" data-act="money:eq2" data-f="iSpend">=</button></div>' +
+    '<p class="hint">원 단위로 적습니다. <b>=</b> 를 누르면 <code>=12000+3500</code> 처럼 더해서 넣을 수 있습니다.</p></div>' +
+    (it.sourceRowId ? '<p class="hint">가계부 결제에서 자동으로 들어온 줄입니다 (거래 ' + esc(it.sourceRowId) + ').</p>' : '') +
+    '</div>' +
+    '<div class="mfoot">' + (isNew ? '<div class="spacer"></div>'
+      : '<button class="btn danger delbig" data-act="exp:del" data-id="' + it.id + '" title="이 결제 줄을 지웁니다 (5초 실행 취소)">🗑 삭제</button><div class="spacer"></div>') +
+    '<button class="btn ghost" data-act="modal:close">취소</button>' +
+    '<button class="btn primary" data-act="exp:save" data-id="' + (it.id || '') + '">' + (isNew ? '추가' : '저장') + '</button></div>' +
+    '</div></div>');
+  UI.itemModal = { trip: t, item: it, isNew: isNew, slot: it.slot, kind: it.kind, exp: true, kindAuto: isNew };
+  setTimeout(() => { const el = $('#iTitle'); if (el) el.focus(); }, 60);
+}
+function saveExpenseModal() {
+  const m = UI.itemModal; if (!m || !m.exp) return;
+  const t = m.trip;
+  const title = ($('#iTitle').value || '').trim();
+  if (!title) { toast('가맹점 이름을 적어 주세요'); const el = $('#iTitle'); if (el) el.focus(); return; }
+  const v = {
+    date: $('#iDate').value, slot: m.slot, kind: m.kind, title: title,
+    memo: ($('#iMemo').value || '').trim(), spend: ($('#iSpend').value || '').trim(),
+  };
+  if (m.isNew) {
+    const it = addItem(t, Object.assign({ spendOnly: true, budget: '' }, v));
+    m.item = it;
+  } else {
+    Object.assign(m.item, v);
+    m.item.updated = Date.now();
+    t.updated = Date.now(); touch('editExpense');
+  }
+  UI.itemModal = null; closeModal(); rerenderTrip();
+  toast(m.isNew ? '결제를 추가했습니다' : '저장했습니다');
+}
+
 function confirmDialog(title, msg, okLabel, fn, danger) {
   UI.itemModal = null;
   openLayer('<div class="mask" data-mask><div class="modal" style="max-width:400px"><div class="mhead"><h3>' + esc(title) + '</h3></div>' +
@@ -1765,6 +1902,112 @@ function confirmDialog(title, msg, okLabel, fn, danger) {
     '<div class="mfoot"><div class="spacer"></div><button class="btn ghost" data-act="modal:close">취소</button>' +
     '<button class="btn ' + (danger ? 'danger' : 'primary') + '" data-act="confirm:ok">' + esc(okLabel) + '</button></div></div></div>');
   UI.confirmFn = fn;
+}
+
+/* ---------------- 정산 잠금 — 지문·생체인증(WebAuthn) ----------------
+   Finance 앱과 같은 방식입니다. 이 기기에 등록한 credential ID 만 localStorage 에 남기고,
+   잠금 화면이 뜨면 지문 창을 한 번 자동으로 띄웁니다. 비밀번호(PIN)는 언제나 그대로 쓸 수 있습니다. */
+const BIO_KEY = 'travel.bio.v1';
+const BIO = { credId: '', at: 0 };
+let bioBusy = false, bioAutoOnce = false;
+function bioLoad() {
+  try { const p = JSON.parse(localStorage.getItem(BIO_KEY) || 'null'); if (p) { BIO.credId = String(p.credId || ''); BIO.at = Number(p.at) || 0; } } catch (e) { }
+}
+function bioSave() { try { localStorage.setItem(BIO_KEY, JSON.stringify({ v: 1, credId: BIO.credId, at: BIO.at })); } catch (e) { } }
+function bioB64(u8) {
+  let s = ''; u8 = new Uint8Array(u8);
+  for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function bioFromB64(v) {
+  const b = atob(String(v).replace(/-/g, '+').replace(/_/g, '/'));
+  const u8 = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i);
+  return u8;
+}
+async function bioReady() {
+  if (!window.PublicKeyCredential || !navigator.credentials || !PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) return false;
+  try { return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch (e) { return false; }
+}
+function unlockSettle(msg) {
+  UI.settled = true;
+  try { sessionStorage.setItem(SS_UNLOCK, '1'); } catch (er) { }
+  renderTripView();
+  if (msg) toast(msg);
+}
+/* 잠금 화면의 지문 칸 — 등록돼 있으면 '지문으로 열기'(자동 1회 시도), 아니면 '지문 등록' */
+function bioPaint() {
+  const wrap = $('#bioWrap'); if (!wrap || UI.settled) return;
+  const b = $('#bioBtn'), r = $('#bioReg'), f = $('#bioForget'), note = $('#bioNote');
+  const mob = isMobileView();
+  if (BIO.credId) {
+    wrap.hidden = false;
+    b.hidden = false; r.hidden = true; f.hidden = false;
+    b.textContent = mob ? '👆 지문으로 열기' : '👆 생체인증(Windows Hello)으로 열기';
+    if (note && !note.textContent) note.textContent = '지문으로 열거나 비밀번호를 넣어 주세요';
+    if (!bioAutoOnce) { bioAutoOnce = true; setTimeout(() => { bioUnlock(true); }, 160); }
+    return;
+  }
+  wrap.hidden = true;
+  bioReady().then(ok => {
+    if (!ok || UI.settled || !$('#bioWrap')) return;
+    $('#bioWrap').hidden = false;
+    b.hidden = true; r.hidden = false; f.hidden = true;
+    r.textContent = mob ? '👆 이 기기에 지문 등록하기' : '👆 이 기기에 생체인증 등록하기';
+    if (note) note.textContent = '한 번 등록해 두면 다음부터 정산 탭에서 지문으로 바로 열립니다';
+  }).catch(() => { });
+}
+async function bioUnlock(auto) {
+  if (bioBusy || UI.settled) return;
+  if (!BIO.credId || !navigator.credentials) return;
+  bioBusy = true;
+  const note = $('#bioNote');
+  if (note) { note.classList.remove('err'); note.textContent = '지문을 확인하는 중…'; }
+  let ok = false;
+  try {
+    const cred = await navigator.credentials.get({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      timeout: 60000,
+      userVerification: 'required',
+      allowCredentials: [{ type: 'public-key', id: bioFromB64(BIO.credId) }],
+    } });
+    ok = !!cred;
+  } catch (e) { ok = false; }
+  bioBusy = false;
+  if (ok) { bioAutoOnce = false; unlockSettle('지문으로 정산을 열었습니다'); return; }
+  if (note) {
+    if (auto) { note.textContent = '지문 창이 뜨지 않으면 아래 버튼을 누르거나 비밀번호를 넣어 주세요'; }
+    else { note.textContent = '지문 인증을 마치지 못했습니다 — 비밀번호로 열어 주세요'; note.classList.add('err'); }
+  }
+}
+async function bioRegister() {
+  if (bioBusy) return;
+  if (!(await bioReady())) { toast('이 기기에서는 지문·생체인증을 쓸 수 없습니다 — 비밀번호로 열어 주세요'); return; }
+  bioBusy = true;
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rp: { name: '여행' },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'travel-' + Date.now().toString(36), displayName: '여행 정산' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+      timeout: 60000, attestation: 'none',
+    } });
+    if (!cred || !cred.rawId) throw new Error('no credential');
+    BIO.credId = bioB64(new Uint8Array(cred.rawId)); BIO.at = Date.now(); bioSave();
+    bioBusy = false;
+    unlockSettle('지문을 등록하고 정산을 열었습니다');
+  } catch (e) {
+    bioBusy = false;
+    toast('지문 등록을 마치지 못했습니다 — 비밀번호로는 그대로 쓸 수 있어요');
+    const note = $('#bioNote'); if (note) note.textContent = '등록이 취소되었습니다 — 비밀번호로 열 수 있어요';
+  }
+}
+function bioForget() {
+  confirmDialog('지문 등록 지우기', '이 기기에 등록한 지문을 지웁니다. 정산은 비밀번호로 열 수 있고, 지문은 다시 등록할 수 있습니다.', '지우기', () => {
+    BIO.credId = ''; BIO.at = 0; bioSave(); bioAutoOnce = false;
+    closeModal(); renderTripView(); toast('지문 등록을 지웠습니다');
+  }, true);
 }
 
 /* ---------------- R2(갤러리 저장소) 연결 테스트 ---------------- */
@@ -2186,7 +2429,7 @@ function act(name, el, e) {
     /* --- tabs --- */
     case 'tab:set': {
       UI.tab = el.dataset.tab;
-      if (UI.tab === 'settle' && !UI.settled) { /* 잠금 화면 */ }
+      if (UI.tab === 'settle') bioAutoOnce = false;   /* 정산 탭에 들어올 때마다 지문 자동 시도 1회 */
       renderTripView();
       if (UI.tab === 'packing' && !shareMode()) {
         const op = currentTrip();
@@ -2206,7 +2449,35 @@ function act(name, el, e) {
     }
     /* --- items --- */
     case 'item:new': { if (tabLocked()) { lockToast(); break; } itemModal(t, null, { date: el.dataset.date, slot: el.dataset.slot }); break; }
-    case 'item:edit': { if (tabLocked()) { lockToast(); break; } const it = findItem(t, el.dataset.id); if (it) itemModal(t, it); break; }
+    case 'item:edit': {
+      if (tabLocked()) { lockToast(); break; }
+      const it = findItem(t, el.dataset.id);
+      if (!it) break;
+      if (isExp(it)) expenseModal(t, it);
+      else itemModal(t, it, null, UI.tab === 'settle');
+      break;
+    }
+    /* --- 정산 탭: 결제건 추가·저장·삭제 / 일정 항목의 실행 금액만 비우기 --- */
+    case 'exp:new': { expenseModal(t, null, { date: expDefaultDate(t), slot: slotNow() }); break; }
+    case 'exp:save': saveExpenseModal(); break;
+    case 'exp:del': {
+      const id = el.dataset.id, tr = t;
+      confirmDialog('결제 삭제', '이 결제 줄을 정산에서 지웁니다. (일정 탭의 일정은 그대로입니다)', '삭제', () => {
+        const res = removeItem(tr, id);
+        UI.itemModal = null; closeModal(); rerenderTrip();
+        if (res) toast('삭제했습니다', { ms: 5000, action: { label: '실행 취소', fn: () => { tr.items.splice(res.idx, 0, res.item); touch('expUndo'); rerenderTrip(); toast('되살렸습니다'); } } });
+      }, true);
+      break;
+    }
+    case 'item:clearspend': {
+      const it2 = findItem(t, el.dataset.id);
+      if (!it2) break;
+      const tr = t, before = it2.spend;
+      it2.spend = ''; it2.updated = Date.now(); tr.updated = Date.now();
+      UI.itemModal = null; closeModal(); touch('clearSpend'); rerenderTrip();
+      toast('실행 금액을 비웠습니다 (일정은 그대로)', { ms: 5000, action: { label: '실행 취소', fn: () => { it2.spend = before; tr.updated = Date.now(); touch('clearSpendUndo'); rerenderTrip(); } } });
+      break;
+    }
     case 'item:save': saveItemModal(); break;
     case 'item:del': {
       if (shareMode()) { toast('가족 공유 화면에서는 지울 수 없습니다'); break; }
@@ -2229,7 +2500,7 @@ function act(name, el, e) {
       break;
     }
     case 'pick:kind': {
-      const v = el.dataset.v; UI.itemModal.kind = v;
+      const v = el.dataset.v; UI.itemModal.kind = v; UI.itemModal.kindAuto = false;
       $$('#iKind .sg').forEach(b => { if (b.dataset.v != null) b.classList.toggle('on', b.dataset.v === v); });
       break;
     }
@@ -2273,6 +2544,9 @@ function act(name, el, e) {
       inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
       break;
     }
+    case 'bio:open': { bioUnlock(false); break; }
+    case 'bio:register': { bioRegister(); break; }
+    case 'bio:forget': { bioForget(); break; }
     case 'money:eq2': {
       const inp = document.getElementById(el.dataset.f);
       const cur = moneyVal(inp.value);
@@ -2309,7 +2583,7 @@ function act(name, el, e) {
       break;
     }
     /* --- settle --- */
-    case 'settle:lock': { UI.settled = false; try { sessionStorage.removeItem(SS_UNLOCK); } catch (e) { } renderTripView(); break; }
+    case 'settle:lock': { UI.settled = false; bioAutoOnce = false; try { sessionStorage.removeItem(SS_UNLOCK); } catch (e) { } renderTripView(); break; }
     /* --- map: 주차 탭의 📍 지도는 링크(a)가 네이버 지도를 바로 엽니다 --- */
     /* --- gallery: gallery.js 가 자체 처리 --- */
     default: break;
@@ -2333,8 +2607,7 @@ document.addEventListener('submit', e => {
     e.preventDefault();
     const pin = ($('#pin') && $('#pin').value) || '';
     if (pin === SETTLE_PW) {
-      UI.settled = true; try { sessionStorage.setItem(SS_UNLOCK, '1'); } catch (er) { }
-      renderTripView(); toast('정산을 열었습니다');
+      unlockSettle('정산을 열었습니다');
     } else {
       const box = $('#lockBox'); if (box) { box.classList.add('shake'); setTimeout(() => box.classList.remove('shake'), 400); }
       const inp = $('#pin'); if (inp) { inp.value = ''; inp.focus(); }
@@ -2347,6 +2620,16 @@ document.addEventListener('change', e => {
   if (el.dataset && el.dataset.money != null) {
     const tr = currentTrip(), it = tr && findItem(tr, el.dataset.money);
     if (it) { it[el.dataset.f] = el.value.trim(); tr.updated = Date.now(); touch('money'); rerenderTrip(); }
+    return;
+  }
+  /* 정산 탭 구분 칸 — 바로 바꾸면 통계·차액도 그 자리에서 다시 그립니다 */
+  if (el.dataset && el.dataset.kindsel) {
+    const tr = currentTrip(), it = tr && findItem(tr, el.dataset.kindsel);
+    if (it) {
+      it.kind = el.value; it.updated = Date.now(); tr.updated = Date.now();
+      touch('kindChange'); rerenderTrip();
+      toast('구분을 「' + el.value + '」로 바꿨습니다');
+    }
     return;
   }
   if (el.id === 'importFile' && el.files && el.files[0]) {
@@ -2376,6 +2659,15 @@ document.addEventListener('input', e => {
   if (el.dataset && el.dataset.memo != null) {
     const it = findItem(currentTrip(), el.dataset.memo);
     if (it) { it.memo = el.value; clearTimeout(el._t); el._t = setTimeout(() => touch('memo'), 500); }
+    return;
+  }
+  /* 결제 추가 — 가맹점 이름을 치는 동안 구분을 알아서 골라 둡니다 (직접 고르면 그대로 둡니다) */
+  if (el.id === 'iTitle' && UI.itemModal && UI.itemModal.exp && UI.itemModal.kindAuto) {
+    const g = guessKind(el.value);
+    if (g !== UI.itemModal.kind) {
+      UI.itemModal.kind = g;
+      $$('#iKind .sg').forEach(b => { if (b.dataset.v != null) b.classList.toggle('on', b.dataset.v === g); });
+    }
     return;
   }
   if (el.dataset && el.dataset.pack != null) {
@@ -2699,6 +2991,7 @@ function boot() {
   setInterval(autoSyncTick, 60000);
   initInstall();
   const famLink = parseFamilyLink();
+  bioLoad();
   loadLocal();
   if (initShare()) {
     if (SHARE.error) shareError(SHARE.error); else shareLoad(false);
