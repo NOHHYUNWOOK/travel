@@ -410,6 +410,32 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .shake{ animation:shake .32s; }
 @keyframes shake{ 0%,100%{transform:translateX(0)} 25%{transform:translateX(-6px)} 50%{transform:translateX(6px)} 75%{transform:translateX(-4px)} }
 
+/* ---------- settle stats (항목별·일자별 도넛) ---------- */
+.statgrid{ display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:14px; margin-top:16px; }
+@media(max-width:860px){ .statgrid{ grid-template-columns:minmax(0,1fr); gap:12px; } }
+.statcard{ background:#fff; border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:14px 16px 16px; min-width:0; }
+.stathead{ display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-bottom:8px; }
+.stathead h4{ font-size:14.5px; font-weight:800; color:var(--ink); margin:0; }
+.stathead .basis{ font-size:11px; font-weight:800; color:#475569; background:#f1f5fb; border:1px solid #e5ebf3; border-radius:7px; padding:3px 7px; }
+.stathead .statnote{ font-size:11px; font-weight:600; color:#94a3b8; }
+.statbody{ display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+.donutwrap{ flex:0 0 auto; }
+.donut{ display:block; width:146px; height:146px; }
+.statleg{ flex:1 1 168px; min-width:0; display:flex; flex-direction:column; gap:6px; }
+.lgrow{ display:flex; align-items:center; gap:7px; font-size:12.5px; line-height:1.2; }
+.lgrow i{ width:9px; height:9px; border-radius:3px; flex:0 0 auto; }
+.lgrow .nm{ font-weight:700; color:#334155; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lgrow .amt{ margin-left:auto; font-weight:800; color:var(--ink); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.lgrow .pc{ flex:0 0 38px; text-align:right; font-size:11.5px; font-weight:700; color:#94a3b8; font-variant-numeric:tabular-nums; }
+.lgrow.zero .nm{ color:#8fa0b6; font-weight:600; }
+.lgrow.zero .amt{ color:#c2ccd9; font-weight:700; }
+@media(max-width:860px){
+  .statcard{ padding:13px 13px 15px; }
+  .statbody{ gap:10px; }
+  .donutwrap{ margin:0 auto; }
+  .statleg{ flex:1 1 100%; }
+}
+
 /* ---------- gallery ---------- */
 .gal{ padding:0; }
 .galbar{ display:flex; align-items:center; gap:8px; padding:12px 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }

@@ -30,7 +30,7 @@ function moveByOf(it) {
 function moveById(it) { const v = moveByOf(it); return MOVEBY.find(m => m.v === v) || MOVEBY[1]; }
 function moveByIcon(it) { return moveById(it).ic; }
 function moveByLabel(it) { return moveById(it).nm; }
-const BUILD = '2026-12-04h';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+const BUILD = '2026-12-04i';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -1484,6 +1484,79 @@ function packingTab(t) {
     grid(t, 'packing') + '</div>';
 }
 
+/* ---------------- 정산 통계 — 항목별·일자별 도넛 ---------------- */
+/* 크게 보는 네 칸: 식사·일정·숙박·이동. In/Out·체크인·체크아웃처럼 숙박에 딸린 구분은 숙박으로 묶고,
+   그 밖의 새 구분은 일정으로 안전하게 모읍니다. */
+const STAT_CATS = ['식사', '일정', '숙박', '이동'];
+const STAT_COLORS = { '식사': '#f59e0b', '일정': '#0ea5e9', '숙박': '#8b5cf6', '이동': '#10b981' };
+const STAT_DAY_COLORS = ['#0ea5e9', '#f59e0b', '#10b981', '#8b5cf6', '#ef4444', '#14b8a6', '#6366f1', '#f97316', '#e11d48', '#0d9488'];
+function statCatOf(kind) {
+  const k = String(kind || '').trim();
+  const l = k.toLowerCase();
+  if (!k) return '일정';
+  if (k === '식사' || /식당|조식|중식|석식|카페|급식|음식/.test(k)) return '식사';
+  if (k === '이동' || /이동|교통|주유|주차|렌트/.test(k)) return '이동';
+  if (l === 'in' || l === 'out' || k === '체' || /체크|숙박|숙소|호텔|콘도|펜션|리조트|숙/.test(k)) return '숙박';
+  return '일정';
+}
+/* 금액 기준 — 집행이 적혀 있으면 집행, 아직 없으면 예산. 정산 탭 위의 합계와 같은 숫자를 씁니다 */
+function statBasis(t) {
+  let s = 0, b = 0;
+  t.items.forEach(it => { const sv = moneyVal(it.spend); if (sv != null) s += sv; const bv = moneyVal(it.budget); if (bv != null) b += bv; });
+  if (s > 0) return { key: 'spend', label: '집행', note: '' };
+  if (b > 0) return { key: 'budget', label: '예산', note: '아직 집행이 없어 예산으로 계산' };
+  return { key: 'spend', label: '집행', note: '아직 적힌 금액이 없습니다' };
+}
+function statDayLabel(i, date) {
+  const p = String(date || '').split('-').map(Number);
+  return (i + 1) + '일차 (' + (p[1] || '') + '/' + (p[2] || '') + ')';
+}
+/* SVG 도넛 — 조각이 0인 칸은 그리지 않고, 가운데에 합계를 적습니다 */
+function donutSvg(segs, total) {
+  const R = 45, C = 2 * Math.PI * R;
+  let off = 0;
+  const rings = segs.filter(x => x.v > 0).map(x => {
+    const len = C * (x.v / total);
+    const dash = Math.max(len - 1.5, 0.8);
+    const el = '<circle cx="60" cy="60" r="' + R + '" fill="none" stroke="' + x.c + '" stroke-width="17" ' +
+      'stroke-dasharray="' + dash.toFixed(2) + ' ' + (C - dash).toFixed(2) + '" stroke-dashoffset="' + (-off).toFixed(2) + '" ' +
+      'transform="rotate(-90 60 60)"><title>' + esc(x.n) + ' · ' + fmtWon(x.v) + '</title></circle>';
+    off += len;
+    return el;
+  }).join('');
+  return '<svg class="donut" viewBox="0 0 120 120" role="img" aria-label="금액 비율 도넛 차트">' +
+    '<circle cx="60" cy="60" r="' + R + '" fill="none" stroke="#eef2f7" stroke-width="17"/>' + rings +
+    '<text x="60" y="57" text-anchor="middle" font-size="8.5" fill="#94a3b8">합계</text>' +
+    '<text x="60" y="70" text-anchor="middle" font-size="' + (fmtWon(total || 0).length > 9 ? 9.5 : 11) + '" font-weight="800" fill="#1e293b">' + esc(fmtWon(total || 0)) + '</text>' +
+    '</svg>';
+}
+function statPanel(title, segs, basis) {
+  const total = segs.reduce((n, x) => n + x.v, 0);
+  const rows = segs.map(x => {
+    const pct = total > 0 && x.v > 0 ? (x.v / total * 100) : 0;
+    const ptxt = pct ? (pct >= 10 ? Math.round(pct) : (Math.round(pct * 10) / 10)) + '%' : '';
+    return '<div class="lgrow' + (x.v > 0 ? '' : ' zero') + '"><i style="background:' + x.c + '"></i>' +
+      '<span class="nm">' + esc(x.n) + '</span>' +
+      '<span class="amt">' + (x.v > 0 ? fmtWon(x.v) : '–') + '</span>' +
+      '<span class="pc">' + ptxt + '</span></div>';
+  }).join('');
+  return '<section class="statcard"><div class="stathead"><h4>' + title + '</h4>' +
+    '<span class="basis">' + basis.label + ' 기준</span>' + (basis.note ? '<span class="statnote">' + basis.note + '</span>' : '') + '</div>' +
+    '<div class="statbody"><div class="donutwrap">' + donutSvg(segs, total) + '</div><div class="statleg">' + rows + '</div></div></section>';
+}
+function settleStats(t) {
+  const basis = statBasis(t);
+  const val = it => { const n = moneyVal(it[basis.key]); return n == null ? 0 : n; };
+  const catSum = {}; STAT_CATS.forEach(c => { catSum[c] = 0; });
+  t.items.forEach(it => { catSum[statCatOf(it.kind)] += val(it); });
+  const catSegs = STAT_CATS.map(c => ({ n: c, v: catSum[c], c: STAT_COLORS[c] }));
+  const gs = groupsOf(t);
+  const daySegs = gs.map((g, i) => ({ n: statDayLabel(i, g.date), v: 0, c: STAT_DAY_COLORS[i % STAT_DAY_COLORS.length], date: g.date }));
+  const byDate = {}; daySegs.forEach(x => { byDate[x.date] = x; });
+  t.items.forEach(it => { const x = byDate[it.date]; if (x) x.v += val(it); });
+  return '<div class="statgrid">' + statPanel('항목별 통계', catSegs, basis) + statPanel('일자별 통계', daySegs, basis) + '</div>';
+}
+
 /* ---------------- settle tab ---------------- */
 function settleTab(t) {
   if (!UI.settled) {
@@ -1500,8 +1573,8 @@ function settleTab(t) {
   const head = '<div class="toolbar"><div class="grow"><span class="lbl">예산 <b style="color:#334155">' + fmtWon(any ? sumB : null) + '</b> · 집행 <b style="color:#334155">' + fmtWon(any ? sumS : null) + '</b></span></div>' +
     '<span style="font-size:14px;font-weight:800;margin-right:6px">' + (diff == null ? '' : diffSpan(diff)) + '</span>' +
     '<button class="btn ghost sm" data-act="settle:lock">🔒 잠그기</button></div>';
-  return head + '<div class="tabbody">' + grid(t, 'settle') +
-    '<p style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">· 예산·집행 칸의 <b>=</b> 를 누르면 <code>=12000+3500</code> 처럼 더해서 넣을 수 있습니다. 차액은 <b>집행 − 예산</b> 이고, 남으면 <span style="color:#2563eb;font-weight:800">파랑</span>·초과하면 <span style="color:#dc2626;font-weight:800">빨강</span>입니다.</p></div>';
+  return head + '<div class="tabbody">' + grid(t, 'settle') + settleStats(t) +
+    '<p style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">· 예산·집행 칸의 <b>=</b> 를 누르면 <code>=12000+3500</code> 처럼 더해서 넣을 수 있습니다. 차액은 <b>집행 − 예산</b> 이고, 남으면 <span style="color:#2563eb;font-weight:800">파랑</span>·초과하면 <span style="color:#dc2626;font-weight:800">빨강</span>입니다.<br>· 통계는 정산의 <b>집행</b>(아직 없으면 예산) 금액을 구분별·날짜별로 묶었습니다 — <b>In·Out·체크인·체크아웃</b>은 <b>숙박</b>, 그 밖의 구분은 <b>일정</b>에 들어갑니다. 주차요금은 주차 탭 합계에서 따로 봅니다.</p></div>';
 }
 
 /* ---------------- gallery tab (구현: gallery.js) ---------------- */
