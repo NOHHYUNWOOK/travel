@@ -687,7 +687,7 @@ function paintSyncDot() {
   }
   /* 상단 🔄 버튼도 동기화 중이면 돌립니다 */
   const b = document.querySelector('[data-act="sync:header"]');
-  if (b) b.classList.toggle('spin', SYNC.state === 'busy');
+  if (b) { b.classList.toggle('spin', SYNC.state === 'busy'); b.classList.toggle('err', SYNC.state === 'err'); }
 }
 function syncStateText() {
   if (!SYNC.url) return '저장소 주소가 없어 이 기기에만 저장합니다.';

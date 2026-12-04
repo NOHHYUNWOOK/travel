@@ -51,6 +51,10 @@ h1,h2,h3,h4 { margin:0; font-weight:700; letter-spacing:-0.02em; }
 @keyframes tspin{ to{ transform:rotate(360deg); } }
 .iconbtn.spin{ animation:tspin .9s linear infinite; }
 @media (prefers-reduced-motion: reduce){ .iconbtn.spin{ animation:none; opacity:.55; } }
+/* 동기화 오류는 버튼 색으로도 보입니다 */
+.iconbtn.err{ background:#fff1f2; color:#b91c1c; }
+/* 휴대폰에서는 상태 점 대신 🔄 버튼이 상태를 겸합니다(회전=동기화 중 · 빨강=오류) — 여행 제목이 잘리지 않게 */
+@media(max-width:819px){ .appbar:has(.syncbtn) #sdot{ display:none; } }
 .iconbtn.ghost{ background:transparent; }
 .t-head{ min-width:0; flex:1; }
 .t-head .ttl{ font-weight:800; font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
