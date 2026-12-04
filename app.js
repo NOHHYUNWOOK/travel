@@ -30,7 +30,7 @@ function moveByOf(it) {
 function moveById(it) { const v = moveByOf(it); return MOVEBY.find(m => m.v === v) || MOVEBY[1]; }
 function moveByIcon(it) { return moveById(it).ic; }
 function moveByLabel(it) { return moveById(it).nm; }
-const BUILD = '2026-12-04i';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+const BUILD = '2026-12-04m';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -237,6 +237,7 @@ function loadLocal() {
     }
   } catch (e) { }
   try { UI.settled = sessionStorage.getItem(SS_UNLOCK) === '1'; } catch (e) { }
+  loadLedgerCfg();
 }
 function saveSyncCfg() {
   try { localStorage.setItem(LS_SYNC, JSON.stringify({ url: SYNC.url, token: SYNC.token, auto: SYNC.auto, lastSync: SYNC.lastSync, lastMsg: SYNC.lastMsg })); } catch (e) { }
@@ -804,6 +805,328 @@ async function syncPush(reason) {
     SYNC.pushing = false;
     if (SYNC.needPush) { SYNC.needPush = false; schedulePush(); }
   }
+}
+
+/* ---------------- 💳 가계부(Finance)에서 결제 가져오기 --------------
+   여행 기간에 Finance(card-budget-data)에 올라온 카드·현금 결제를 읽어,
+   고른 건만 정산 탭에 결제건 한 줄(spendOnly + sourceRowId)로 넣습니다.
+   매일 밤 22:00 자동 반영과 같은 sourceRowId 를 쓰므로 둘이 겹쳐도 한 줄만 남습니다. */
+const LEDGER_KEY = 'travel.ledger.v1';
+const LEDGER = { url: '', cache: {}, busy: false, err: '', rows: null, from: '', to: '', trip: '', at: 0, docs: {} };
+const LEDGER_KINDS = ['식사', '일정', '숙박', '이동'];
+/* 여행 제목·일정에 없어도 여행 결제로 보이는 말들 */
+const LEDGER_HINT = ['정선', '영월', '사북', '고한', '하이원', '치악', '휴게소', '주유', '주유소', '스키', '리조트', '콘도', '펜션', '숙소', '케이블카', '운탄고도', '리프트', '렌탈', '하이패스', '톨게이트', '충전', '주차', '관광'];
+/* 여행 이름·일정에서 빼는 흔한 말 — 이것까지 결제와 맞추면 아무거나 걸립니다 */
+const LEDGER_STOP = ['여행', '가족', '도착', '출발', '집출발', '집으로', '조식', '점심', '저녁', '식사', '일정', '이동', '오전', '오후', '체크인', '체크아웃', '준비물', '당일치기', '관광', '식당', '카페', '및'];
+
+function loadLedgerCfg() {
+  try { const o = JSON.parse(localStorage.getItem(LEDGER_KEY) || 'null'); if (o && o.url) LEDGER.url = String(o.url); } catch (e) { }
+}
+function saveLedgerCfg() { try { localStorage.setItem(LEDGER_KEY, JSON.stringify({ v: 1, url: LEDGER.url })); } catch (e) { } }
+/* 가계부 저장소 주소 — 직접 넣은 값이 없으면 자료 주소(SYNC.url)의 주인으로 card-budget-data 를 찾습니다.
+   「https://api.github.com/repos/…/contents/data」·「https://github.com/주인/저장소」·「주인/저장소」 모두 받습니다. */
+function ledgerBase() {
+  const raw = String(LEDGER.url || '').trim();
+  let owner = '', repo = '';
+  let m = raw.match(/repos\/([^/\s]+)\/([^/\s]+)/);
+  if (m) { owner = m[1]; repo = m[2]; }
+  if (!owner) { m = raw.match(/github\.com\/([^/\s]+)\/([^/\s#?]+)/); if (m) { owner = m[1]; repo = m[2]; } }
+  if (!owner) { m = raw.match(/^\s*([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\s*$/); if (m) { owner = m[1]; repo = m[2]; } }
+  if (!owner) { m = String(SYNC.url || '').match(/repos\/([^/\s]+)\//); owner = m ? m[1] : 'NOHHYUNWOOK'; }
+  if (!repo || /contents/i.test(repo)) repo = 'card-budget-data';
+  return 'https://api.github.com/repos/' + owner + '/' + repo.replace(/\.git$/, '').replace(/\/+$/, '') + '/contents/data';
+}
+function ledgerRepoName() { return ledgerBase().replace('https://api.github.com/repos/', '').replace('/contents/data', ''); }
+function ledgerHeaders(raw) {
+  const h = { 'Accept': raw ? 'application/vnd.github.raw' : 'application/vnd.github+json' };
+  if (SYNC.token) h['Authorization'] = 'Bearer ' + SYNC.token;
+  return h;
+}
+function monthsBetween(a, b) {
+  const out = [];
+  let y = Number(String(a).slice(0, 4)), m = Number(String(a).slice(5, 7));
+  const ey = Number(String(b).slice(0, 4)), em = Number(String(b).slice(5, 7));
+  let guard = 0;
+  while ((y < ey || (y === ey && m <= em)) && guard++ < 48) { out.push(y + '-' + (m < 10 ? '0' + m : m)); m++; if (m > 12) { m = 1; y++; } }
+  return out;
+}
+async function ledgerList(base, force) {
+  const c = LEDGER.cache[base];
+  if (!force && c && c.list && Date.now() - c.at < 60000) return c.list;
+  const r = await fetch(base, { headers: ledgerHeaders(false), cache: 'no-store' });
+  if (r.status === 401 || r.status === 403) throw new Error('이 GitHub 토큰으로는 가계부 저장소를 읽을 수 없습니다 — 토큰에 card-budget-data Contents: Read 권한을 넣어 주세요');
+  if (r.status === 404) throw new Error('가계부 저장소를 찾을 수 없습니다 — ⚙️ 설정의 가계부 주소를 확인해 주세요');
+  if (!r.ok) throw new Error('가계부 목록을 읽지 못했습니다 (HTTP ' + r.status + ')');
+  const list = await r.json();
+  if (!Array.isArray(list)) throw new Error('가계부 저장소 응답이 올바르지 않습니다');
+  LEDGER.cache[base] = { list: list, at: Date.now() };
+  return list;
+}
+async function ledgerDoc(base, file) {
+  const key = base + '/' + file.name;
+  const c = LEDGER.docs[key];
+  if (c && c.sha === file.sha) return c.data;
+  const r = await fetch(base + '/' + encodeURIComponent(file.name), { headers: ledgerHeaders(true), cache: 'no-store' });
+  if (!r.ok) throw new Error(file.name + ' 을(를) 읽지 못했습니다 (HTTP ' + r.status + ')');
+  let data = null;
+  try { data = JSON.parse(await r.text()); } catch (e) { throw new Error(file.name + ' 형식이 올바르지 않습니다'); }
+  LEDGER.docs[key] = { sha: file.sha, data: data };
+  return data;
+}
+/* 월 파일이 먼저, 그다음 --patch·--patch-1·--patch-2 순서로 얹습니다 */
+function ledgerRank(name) {
+  if (!/--patch/.test(name)) return -1;
+  const m = name.match(/--patch(?:-(\d+))?\.json$/);
+  return m && m[1] ? Number(m[1]) : 0;
+}
+function ledgerSort(names) { return names.slice().sort((a, b) => ledgerRank(a) - ledgerRank(b) || (a < b ? -1 : a > b ? 1 : 0)); }
+function ledgerCardKey(r) {
+  return [String(r.month || ''), String(r.card || ''), String(r.date || ''), String(r.merchant || ''), String(r.amount == null ? '' : r.amount)].join('|');
+}
+function ledgerBankKey(r) {
+  return [String(r.account || ''), String(r.date || ''), String(r.name || ''), String(r.amount == null ? '' : r.amount)].join('|');
+}
+/* 통장 안에서 오간 돈(모으기·이체)·카드대금 납부는 여행 지출이 아닙니다 */
+function ledgerBankIsMove(r) {
+  if (r.carry) return true;
+  const s = String(r.item || '') + ' ' + String(r.name || '');
+  if (/받기|보내기|꺼내기|채우기|모으기|이체|이월|정산\s*조정/.test(s)) return true;
+  if (/카드요금|카드대금|카드결제/.test(s)) return true;
+  return false;
+}
+function ledgerTok(s) { return String(s == null ? '' : s).split(/[^가-힣A-Za-z0-9]+/).filter(x => x.length >= 2); }
+function ledgerPickKw(t) {
+  const out = LEDGER_HINT.slice();
+  const add = v => { const s = String(v || '').trim(); if (s.length < 2) return; if (LEDGER_STOP.indexOf(s) >= 0) return; if (out.indexOf(s) < 0) out.push(s); };
+  ledgerTok(t.title).forEach(add);
+  t.items.forEach(it => { if (isExp(it)) return; ledgerTok(it.title).forEach(add); ledgerTok(it.memo).forEach(add); ledgerTok(it.park).forEach(add); });
+  return out;
+}
+function ledgerMatch(r, kw) {
+  const s = (r.title + ' ' + r.memo).toLowerCase();
+  return kw.some(k => s.indexOf(String(k).toLowerCase()) >= 0);
+}
+function ledgerSlot(t, r) {
+  const toks = ledgerTok(r.title + ' ' + r.memo);
+  const hit = t.items.filter(it => !isExp(it) && it.date === r.date)
+    .find(it => ledgerTok(it.title + ' ' + it.memo + ' ' + it.park).some(x => toks.indexOf(x) >= 0));
+  if (hit) return hit.slot;
+  const h = Number(String(r.time || '').slice(0, 2));
+  if (r.time && isFinite(h)) return h < 12 ? '오전' : '오후';
+  return '오후';
+}
+function ledgerMemo(r) {
+  if (r.src === 'cash') return [r.card, r.memo].filter(Boolean).join(' · ').slice(0, 70);
+  return ['결제' + (r.time ? ' ' + r.time : ''), r.card, r.memo].filter(Boolean).join(' · ').slice(0, 70);
+}
+/* 가계부에서 여행 기간 결제를 읽어 옵니다 (카드: data/YYYY-MM(.--patch).json · 현금: bank-YYYY-MM...) */
+async function ledgerFetch(t, from, to, force) {
+  const base = ledgerBase();
+  const list = await ledgerList(base, force);
+  const byName = {};
+  list.forEach(f => { if (f && f.name) byName[f.name] = f; });
+  const out = [];
+  const months = monthsBetween(from, to);
+  for (let mi = 0; mi < months.length; mi++) {
+    const mo = months[mi];
+    /* 카드 결제 */
+    const names = ledgerSort(Object.keys(byName).filter(n => new RegExp('^' + mo + '(--patch(-\\d+)?)?\\.json$').test(n)));
+    if (names.length) {
+      const byId = new Map(), del = new Set();
+      for (let i = 0; i < names.length; i++) {
+        let d = null;
+        try { d = await ledgerDoc(base, byName[names[i]]); } catch (e) { console.warn('[travel] ledger ·', e.message); }
+        if (!d) continue;
+        (Array.isArray(d.rows) ? d.rows : []).forEach(r => {
+          if (!r || !r.id) return;
+          const prev = byId.get(r.id);
+          byId.set(r.id, prev ? Object.assign({}, prev, r) : r);
+        });
+        (Array.isArray(d.deleted) ? d.deleted : []).forEach(x => {
+          if (typeof x === 'string') del.add(x);
+          else if (x && typeof x === 'object' && x.k) del.add(String(x.k));
+        });
+      }
+      byId.forEach(r => {
+        if (del.has(ledgerCardKey(r))) return;
+        const amt = Number(r.amount);
+        if (!isFinite(amt) || amt <= 0) return;       /* 취소·환불(-)은 여행 지출이 아닙니다 */
+        const date = String(r.date || '');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < from || date > to) return;
+        const title = String(r.merchant || '').trim();
+        if (!title) return;
+        out.push({
+          id: String(r.id), src: 'card', date: date, time: String(r.time || ''),
+          card: String(r.card || '카드'), title: title, amount: amt,
+          memo: String(r.memo || ''), kind: guessKind(title + ' ' + String(r.memo || '')),
+        });
+      });
+    }
+    /* 현금(통장 출금) */
+    const bnames = ledgerSort(Object.keys(byName).filter(n => new RegExp('^bank-' + mo + '(--patch(-\\d+)?)?\\.json$').test(n)));
+    if (bnames.length) {
+      const byId = new Map(), del = new Set(), delIds = new Set();
+      for (let i = 0; i < bnames.length; i++) {
+        let d = null;
+        try { d = await ledgerDoc(base, byName[bnames[i]]); } catch (e) { console.warn('[travel] ledger ·', e.message); }
+        if (!d) continue;
+        (Array.isArray(d.rows) ? d.rows : []).forEach(r => {
+          if (!r || !r.id) return;
+          const prev = byId.get(r.id);
+          byId.set(r.id, prev ? Object.assign({}, prev, r) : r);
+        });
+        (Array.isArray(d.deleted) ? d.deleted : []).forEach(x => {
+          if (typeof x === 'string') del.add(x);
+          else if (x && typeof x === 'object') { if (x.k) del.add(String(x.k)); if (x.id) delIds.add(String(x.id)); }
+        });
+      }
+      byId.forEach(r => {
+        if (delIds.has(String(r.id))) return;
+        if (del.has(ledgerBankKey(r))) return;
+        const amt = Number(r.amount);
+        if (!isFinite(amt) || amt >= 0) return;        /* 들어온 돈(+)은 지출이 아닙니다 */
+        const date = String(r.date || '');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < from || date > to) return;
+        if (ledgerBankIsMove(r)) return;
+        const title = String(r.name || r.item || '').trim();
+        if (!title) return;
+        const item = String(r.item || '');
+        out.push({
+          id: String(r.id), src: 'cash', date: date, time: String(r.time || ''),
+          card: String(r.account || '현금'), title: title, amount: -amt,
+          memo: [item && item !== title ? item : '', String(r.memo || '')].filter(Boolean).join(' · '),
+          kind: guessKind(title + ' ' + item + ' ' + String(r.memo || '')),
+        });
+      });
+    }
+  }
+  return out;
+}
+function ledgerDecorate(t, rows) {
+  const used = {};
+  t.items.forEach(it => { if (it.sourceRowId) used[String(it.sourceRowId)] = true; });
+  const kw = ledgerPickKw(t);
+  rows.forEach(r => {
+    r.used = !!used[r.id];
+    r.pick = !r.used && ledgerMatch(r, kw);
+  });
+  return rows;
+}
+function ledgerRowHtml(r) {
+  return '<label class="lgrow' + (r.used ? ' used' : '') + '">' +
+    '<input type="checkbox" data-ledgerpick="' + esc(r.id) + '"' + (r.pick && !r.used ? ' checked' : '') + (r.used ? ' disabled' : '') + '>' +
+    '<div class="lgt"><div class="lgtop"><b>' + esc(r.title) + '</b>' + (r.used ? '<span class="lgused">이미 반영됨</span>' : '') + '</div>' +
+    '<div class="lgsub">' + dLabel(r.date) + ' · ' + esc(r.card) + ' · ' + (r.src === 'cash' ? '현금' : '카드') + (r.memo ? ' · ' + esc(r.memo) : '') + '</div></div>' +
+    '<div class="lgr"><span class="lgamt">' + fmtWon(r.amount) + '</span>' +
+    (r.used ? '' : '<select class="lgkind" data-ledgerkind="' + esc(r.id) + '" aria-label="' + esc(r.title) + ' 구분">' +
+      LEDGER_KINDS.map(x => '<option' + (x === r.kind ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>') +
+    '</div></label>';
+}
+function ledgerCount() {
+  const add = $('#lgAdd');
+  if (!add) return;
+  const n = (LEDGER.rows || []).filter(r => r.pick && !r.used).length;
+  add.disabled = !n;
+  add.textContent = '선택한 ' + n + '건 정산에 넣기';
+}
+function ledgerPaint() {
+  const stat = $('#lgStat'), list = $('#lgList');
+  if (!stat || !list) return;
+  if (LEDGER.busy) {
+    stat.className = 'lgstat busy'; stat.textContent = '가계부에서 결제를 불러오는 중…';
+    list.innerHTML = '<div class="lgempty">잠시만 기다려 주세요.</div>';
+    ledgerCount();
+    return;
+  }
+  if (LEDGER.err) {
+    stat.className = 'lgstat err'; stat.textContent = '불러오지 못했습니다: ' + LEDGER.err;
+    list.innerHTML = '<div class="lgempty">⚙️ 설정에서 <b>GitHub 토큰</b>에 card-budget-data <b>Contents: Read</b> 권한이 있는지, <b>가계부 저장소 주소</b>가 맞는지 확인해 주세요.</div>';
+    ledgerCount();
+    return;
+  }
+  const rows = LEDGER.rows || [];
+  const used = rows.filter(r => r.used).length;
+  const picked = rows.filter(r => r.pick && !r.used).length;
+  stat.className = 'lgstat';
+  stat.innerHTML = '<b>' + dLabel(LEDGER.from) + ' ~ ' + dLabel(LEDGER.to) + '</b> 결제 <b>' + rows.length + '건</b>' +
+    (picked ? ' · 여행 관련 <b>' + picked + '건</b> 미리 체크' : '') +
+    (used ? ' · 이미 반영 <b>' + used + '건</b>' : '') +
+    '<span class="from">' + esc(ledgerRepoName()) + ' · 필요하면 위 날짜를 넓혀 여행 전 예약 결제도 찾을 수 있습니다</span>';
+  if (!rows.length) {
+    list.innerHTML = '<div class="lgempty">이 기간에 가져올 카드·현금 결제가 없습니다.<br>시작일을 앞으로 당겨 여행 전 예약 결제도 찾아보세요.</div>';
+    ledgerCount();
+    return;
+  }
+  rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (b.amount - a.amount)));
+  list.innerHTML = rows.map(ledgerRowHtml).join('');
+  ledgerCount();
+}
+async function ledgerLoad(force) {
+  const t = currentTrip();
+  if (!t) return;
+  const from = ($('#lgFrom') && $('#lgFrom').value) || t.start;
+  const to = ($('#lgTo') && $('#lgTo').value) || t.end;
+  if (to < from) { toast('종료일이 시작일보다 빠릅니다'); return; }
+  LEDGER.from = from; LEDGER.to = to; LEDGER.trip = t.id;
+  LEDGER.busy = true; LEDGER.err = ''; LEDGER.rows = null;
+  ledgerPaint();
+  try {
+    const rows = await ledgerFetch(t, from, to, force);
+    if (LEDGER.trip !== t.id) return;          /* 그사이 다른 여행으로 옮겼으면 버립니다 */
+    LEDGER.rows = ledgerDecorate(t, rows);
+    LEDGER.at = Date.now();
+  } catch (e) {
+    console.warn('[travel] ledger load failed', e);
+    LEDGER.err = e.message || String(e);
+    LEDGER.rows = null;
+  }
+  LEDGER.busy = false;
+  ledgerPaint();
+}
+function ledgerModal(t) {
+  if (!SYNC.token) {
+    toast('⚙️ 설정에서 GitHub 토큰을 넣으면 가계부 결제를 가져올 수 있습니다', { ms: 4200 });
+    settingsModal();
+    return;
+  }
+  LEDGER.trip = t.id; LEDGER.from = t.start; LEDGER.to = t.end;
+  LEDGER.rows = null; LEDGER.err = ''; LEDGER.busy = false;
+  openLayer('<div class="mask" data-mask><div class="modal"><div class="mhead"><h3>💳 가계부에서 가져오기</h3><button class="iconbtn ghost" data-act="modal:close">✕</button></div>' +
+    '<div class="mbody">' +
+    '<div class="two"><div class="field"><label>시작일</label><input class="txt" id="lgFrom" type="date" value="' + esc(t.start) + '"></div>' +
+    '<div class="field"><label>종료일</label><input class="txt" id="lgTo" type="date" value="' + esc(t.end) + '"></div></div>' +
+    '<p class="hint" style="margin:-4px 0 0">여행 기간(<b>' + dLabel(t.start) + ' ~ ' + dLabel(t.end) + '</b>) 결제를 보여 줍니다. 여행 전에 예약한 결제도 가져오려면 시작일을 앞당기세요. 넣은 결제는 매일 밤 자동 반영과 겹쳐도 한 번만 들어갑니다.</p>' +
+    '<div class="lgstat busy" id="lgStat">가계부에서 결제를 불러오는 중…</div>' +
+    '<div class="lglist" id="lgList"></div>' +
+    '</div>' +
+    '<div class="mfoot"><div class="spacer"></div><button class="btn ghost" data-act="modal:close">취소</button>' +
+    '<button class="btn primary" id="lgAdd" data-act="ledger:add" disabled>선택한 0건 정산에 넣기</button></div>' +
+    '</div></div>');
+  ledgerLoad(true);
+}
+function ledgerAdd() {
+  const t = currentTrip();
+  if (!t) return;
+  const rows = (LEDGER.rows || []).filter(r => r.pick && !r.used);
+  if (!rows.length) { toast('정산에 넣을 결제를 골라 주세요'); return; }
+  const have = {};
+  t.items.forEach(it => { if (it.sourceRowId) have[String(it.sourceRowId)] = true; });
+  let n = 0, sum = 0;
+  rows.forEach(r => {
+    if (have[r.id]) { r.used = true; return; }
+    t.items.push(normItem({
+      date: r.date, slot: ledgerSlot(t, r), kind: r.kind, title: r.title,
+      memo: ledgerMemo(r), spend: String(r.amount), budget: '',
+      spendOnly: true, sourceRowId: r.id, card: r.card,
+    }));
+    have[r.id] = true; r.used = true; r.pick = false;
+    n++; sum += r.amount;
+  });
+  if (n) { t.updated = Date.now(); touch('ledgerImport'); }
+  rerenderTrip();
+  closeModal();
+  toast(n ? n + '건을 정산에 넣었습니다 · ' + fmtWon(sum) : '이미 정산에 들어 있는 결제입니다', { ms: 3600 });
+  console.log('[travel] ledgerImport ·', n, '건', sum, '원');
 }
 
 /* ---------------- 🔄 수동·자동 동기화 ---------------- */
@@ -1642,6 +1965,7 @@ function settleTab(t) {
   const diff = any ? sumS - sumB : null;
   const head = '<div class="toolbar settletop"><div class="grow"><span class="lbl">예산 <b style="color:#334155">' + fmtWon(any ? sumB : null) + '</b> · 집행 <b style="color:#334155">' + fmtWon(any ? sumS : null) + '</b></span></div>' +
     '<span class="difftot">' + (diff == null ? '' : diffSpan(diff)) + '</span>' +
+    '<button class="btn sm" data-act="ledger:open" title="가계부(Finance)의 여행 기간 결제에서 골라 넣기">💳 가계부 가져오기</button>' +
     '<button class="btn primary sm" data-act="exp:new">＋ 결제 추가</button>' +
     '<button class="btn ghost sm" data-act="settle:lock">🔒 잠그기</button></div>';
   return head + '<div class="tabbody">' + grid(t, 'settle') + settleStats(t) +
@@ -2069,7 +2393,9 @@ function settingsModal() {
     '<div class="set-sec"><h4>GitHub 저장소 동기화 (폰·PC 같은 자료)</h4>' +
     '<div class="field"><label>자료 주소</label><input class="txt" id="sUrl" value="' + esc(SYNC.url) + '" placeholder="' + DATA_URL_DEFAULT + '"></div>' +
     '<div class="field"><label>GitHub 토큰 (비공개 저장소)</label><input class="txt" id="sToken" type="password" value="' + esc(SYNC.token) + '" placeholder="github_pat_…" autocomplete="off">' +
-    '<p class="hint">토큰은 이 브라우저(localStorage)에만 저장되고 다른 곳으로 보내지 않습니다. <code>travel-data</code> 저장소만 지정하고 Contents: <b>Read and write</b> 로 만들어 주세요.</p></div>' +
+    '<p class="hint">토큰은 이 브라우저(localStorage)에만 저장되고 다른 곳으로 보내지 않습니다. <code>travel-data</code> 저장소만 지정하고 Contents: <b>Read and write</b> 로 만들어 주세요. 💳 가계부 가져오기도 이 토큰을 씁니다(아래 주소의 저장소 Contents: <b>Read</b> 필요).</p></div>' +
+    '<div class="field"><label>가계부 저장소 주소 (선택)</label><input class="txt" id="sLedger" value="' + esc(LEDGER.url) + '" placeholder="https://api.github.com/repos/NOHHYUNWOOK/card-budget-data/contents/data" autocomplete="off">' +
+    '<p class="hint">💳 <b>가계부 가져오기</b>가 읽을 <b>Finance</b> 저장소입니다. 비워 두면 위 자료 주소에서 <code>card-budget-data</code>를 자동으로 찾습니다. <code>주인/저장소</code>나 <code>https://github.com/주인/저장소</code> 로 적어도 됩니다.</p></div>' +
     '<label class="checkline" style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:700;color:#334155"><input type="checkbox" id="sAuto"' + (SYNC.auto ? ' checked' : '') + '> 앱을 열 때 자동으로 불러오기</label>' +
     '<div class="syncstate" id="sState">' + esc(syncStateText()) + '</div>' +
     '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn ghost sm" data-act="sync:test">연결 테스트</button><button class="btn sm" data-act="sync:now">지금 동기화</button><button class="btn primary sm" data-act="sync:save">저장</button></div>' +
@@ -2297,16 +2623,19 @@ function act(name, el, e) {
     }
     case 'sync:save': {
       SYNC.url = $('#sUrl').value.trim(); SYNC.token = $('#sToken').value.trim(); SYNC.auto = $('#sAuto').checked;
+      if ($('#sLedger')) { LEDGER.url = $('#sLedger').value.trim(); saveLedgerCfg(); }
       saveSyncCfg(); toast('동기화 설정을 저장했습니다'); $('#sState').textContent = syncStateText(); paintSyncDot();
       if (SYNC.token) syncPull(true); break;
     }
     case 'sync:test': {
-      SYNC.url = $('#sUrl').value.trim(); SYNC.token = $('#sToken').value.trim(); saveSyncCfg();
+      SYNC.url = $('#sUrl').value.trim(); SYNC.token = $('#sToken').value.trim();
+      if ($('#sLedger')) { LEDGER.url = $('#sLedger').value.trim(); saveLedgerCfg(); }
+      saveSyncCfg();
       const st = $('#sState'); st.className = 'syncstate'; st.textContent = '연결 확인 중…';
       syncPull(false).then(() => { st.className = 'syncstate ' + (SYNC.state === 'err' ? 'err' : 'ok'); st.textContent = SYNC.lastMsg || syncStateText(); });
       break;
     }
-    case 'sync:now': { SYNC.url = $('#sUrl').value.trim(); SYNC.token = $('#sToken').value.trim(); saveSyncCfg(); syncPull(false); break; }
+    case 'sync:now': { SYNC.url = $('#sUrl').value.trim(); SYNC.token = $('#sToken').value.trim(); if ($('#sLedger')) { LEDGER.url = $('#sLedger').value.trim(); saveLedgerCfg(); } saveSyncCfg(); syncPull(false); break; }
     case 'gal:save': {
       GAL.url = $('#gUrl').value.trim().replace(/\/+$/, ''); GAL.token = $('#gToken').value.trim();
       stampGalCfg();
@@ -2459,6 +2788,9 @@ function act(name, el, e) {
     }
     /* --- 정산 탭: 결제건 추가·저장·삭제 / 일정 항목의 실행 금액만 비우기 --- */
     case 'exp:new': { expenseModal(t, null, { date: expDefaultDate(t), slot: slotNow() }); break; }
+    /* --- 💳 가계부(Finance)에서 여행 기간 결제 가져오기 --- */
+    case 'ledger:open': { ledgerModal(t); break; }
+    case 'ledger:add': { ledgerAdd(); break; }
     case 'exp:save': saveExpenseModal(); break;
     case 'exp:del': {
       const id = el.dataset.id, tr = t;
@@ -2617,6 +2949,18 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
+  /* 💳 가계부 가져오기 — 고르기·구분·조회 기간 */
+  if (el.dataset && el.dataset.ledgerpick != null) {
+    const r = (LEDGER.rows || []).find(x => x.id === el.dataset.ledgerpick);
+    if (r) { r.pick = !!el.checked; ledgerCount(); }
+    return;
+  }
+  if (el.dataset && el.dataset.ledgerkind != null) {
+    const r = (LEDGER.rows || []).find(x => x.id === el.dataset.ledgerkind);
+    if (r) r.kind = el.value;
+    return;
+  }
+  if (el.id === 'lgFrom' || el.id === 'lgTo') { ledgerLoad(false); return; }
   if (el.dataset && el.dataset.money != null) {
     const tr = currentTrip(), it = tr && findItem(tr, el.dataset.money);
     if (it) { it[el.dataset.f] = el.value.trim(); tr.updated = Date.now(); touch('money'); rerenderTrip(); }
@@ -3021,4 +3365,4 @@ document.addEventListener('DOMContentLoaded', boot);
 if (document.readyState !== 'loading') boot();
 
 /* 디버그용 (검증 스크립트에서 상태 확인) */
-window.__travel = { ST: ST, UI: UI, SYNC: SYNC, GAL: GAL, SHARE: SHARE, FAM: FAM, INSTALL: INSTALL, shareMode: shareMode, familyMode: familyMode, shareSnapshot: shareSnapshot, shareLinkOf: shareLinkOf, familySnapshot: familySnapshot, familyLinkOf: familyLinkOf, moneyVal: moneyVal, renderAll: renderAll, rerender: rerenderTrip, refTable: refTable, groupsOf: groupsOf, packNames: packNames, familyLoad: familyLoad };
+window.__travel = { ST: ST, UI: UI, SYNC: SYNC, LEDGER: LEDGER, ledgerBase: ledgerBase, ledgerLoad: ledgerLoad, ledgerAdd: ledgerAdd, GAL: GAL, SHARE: SHARE, FAM: FAM, INSTALL: INSTALL, shareMode: shareMode, familyMode: familyMode, shareSnapshot: shareSnapshot, shareLinkOf: shareLinkOf, familySnapshot: familySnapshot, familyLinkOf: familyLinkOf, moneyVal: moneyVal, renderAll: renderAll, rerender: rerenderTrip, refTable: refTable, groupsOf: groupsOf, packNames: packNames, familyLoad: familyLoad };

@@ -76,6 +76,16 @@ PC는 표, 모바일(390px)은 날짜·오전/오후 헤더 + 3열 배치로 가
 - 예산·집행에 `=12000+3500` 같은 **수식 입력** 지원(`=` 버튼으로 `=금액+` 채우기).
 - **차액 = 집행 − 예산** — 남으면 **파랑**, 초과하면 **빨강**, 맨 아래 **총합** 행.
 
+### 💳 가계부에서 가져오기 (수동 동기화)
+- 정산 탭 툴바의 **`💳 가계부 가져오기`** — 매일 밤 22:00 자동 반영을 기다리지 않고, 필요할 때 바로 **Finance(`card-budget-data`)** 의 여행 기간 결제를 골라 넣습니다.
+- `＋ 결제 추가` 옆 버튼 → **시작일·종료일**(기본은 여행 기간) 로 결제 목록을 불러옵니다. 시작일을 앞당기면 **여행 전 예약 결제**도 찾습니다.
+- 여행 제목·일정의 지역·시설 말(정선·영월·하이원·휴게소·주유·스키 등)과 맞는 결제는 **미리 체크**되고, 나머지는 체크를 풀어 둡니다. 줄마다 **구분(식사·일정·숙박·이동)** 을 바로 바꿀 수 있습니다.
+- **`선택한 N건 정산에 넣기`** → 결제건 한 줄(`spendOnly` + `sourceRowId`)로 들어가고 표·통계가 바로 갱신됩니다.
+- 이미 들어간 결제는 **`이미 반영됨`** 으로 잠깁니다(밤 22:00 자동 반영과 같은 `sourceRowId` 를 써서 서로 겹쳐도 한 줄만 남습니다).
+- 주소는 따로 넣지 않아도 됩니다 — ⚙️ 설정의 자료 주소(`travel-data`)에서 주인을 찾아 `card-budget-data` 를 자동으로 읽습니다. 다른 저장소를 쓰려면 ⚙️ 설정 → **가계부 저장소 주소(선택)** 에 `주인/저장소` 나 `https://github.com/주인/저장소` 로 적으세요.
+- 읽는 파일: `data/YYYY-MM.json` · `YYYY-MM--patch*.json`(묶음) · `bank-YYYY-MM.json`(현금) — 취소·환불(-), 통장 안 이체·카드대금은 뺍니다.
+- **GitHub 토큰에 `card-budget-data` Contents: Read 권한**이 있어야 합니다(비공개 저장소).
+
 ### 🔗 가족 공유 링크
 - 여행 상세 위쪽 **🔗** 버튼 → **공유 링크 만들기**. 링크는 자동으로 클립보드에 복사됩니다.
   `https://nohhyunwook.github.io/travel/?share=<shareId>&w=<Worker주소>`
@@ -114,6 +124,7 @@ PC는 표, 모바일(390px)은 날짜·오전/오후 헤더 + 3열 배치로 가
    - GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token
    - Repository access: **Only select repositories → `travel-data`**
    - Permissions → Repository permissions → **Contents: Read and write**
+   - 💳 가계부 가져오기까지 쓰려면 같은 토큰의 Repository access 에 **`card-budget-data`** 를 더하고 **Contents: Read** 를 주세요(없으면 가져오기에서 권한 안내가 뜹니다).
    - 토큰(`github_pat_…`)을 앱 설정에 붙여넣고 저장. 토큰은 이 브라우저(localStorage)에만 저장됩니다.
 2. **갤러리(R2)** — 아래 `worker/README.md` 대로 Worker를 배포하고, Worker 주소와 `UPLOAD_TOKEN` 을 앱 설정에 넣습니다.
    - 한 기기에서만 넣으면 됩니다. GitHub 토큰이 설정된 기기는 앱을 열 때(또는 「지금 동기화」) R2 설정도 저장소에서 받아 자동으로 채웁니다. 나중에 토큰을 바꿨다면 바꾼 기기에서 **저장**을 눌러 그 값이 최신이 되게 하세요.
@@ -130,6 +141,7 @@ manifest.family.webmanifest  가족 모드 PWA(이름·아이콘)
 icons/                앱 아이콘
 worker/travel-r2-worker.js   Cloudflare Worker + R2 (사진 저장)
 worker/README.md             Worker 배포 안내
+tests/ledger-import-test.py  💳 가계부 가져오기 라이브 검사(가짜 GitHub 응답 · PC/모바일)
 ```
 
 ## 자료 형식

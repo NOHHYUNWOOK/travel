@@ -571,6 +571,9 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 }
 @media(min-width:700px){ .modal{ border-radius:18px; max-height:86vh; } }
 @keyframes up{ from{ transform:translateY(22px); opacity:.7 } to{ transform:none; opacity:1 } }
+/* 가계부 가져오기 창은 목록이 길어 세로로 더 크게 */
+.modal:has(#lgList){ max-height:94vh; }
+@media(min-width:700px){ .modal:has(#lgList){ max-height:90vh; } }
 .modal .mhead{ display:flex; align-items:center; gap:8px; padding:14px 16px 10px; }
 .modal .mhead h3{ font-size:17px; flex:1; }
 .modal .mbody{ padding:2px 16px 16px; overflow-y:auto; -webkit-overflow-scrolling:touch; }
@@ -588,6 +591,28 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .txt:focus{ outline:none; border-color:var(--accent); background:#fff; box-shadow:0 0 0 3px rgba(14,165,233,.14); }
 textarea.txt{ resize:vertical; min-height:64px; line-height:1.5; }
 .two{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+
+/* ---------- 💳 가계부에서 가져오기 ---------- */
+.lgstat{ font-size:12.5px; color:#475569; background:#f1f8fe; border:1px solid #d7ebfa; border-radius:11px; padding:9px 11px; margin:12px 0 8px; line-height:1.55; }
+.lgstat b{ color:#0f172a; }
+.lgstat.busy{ color:#0284c7; }
+.lgstat.err{ background:#fff1f2; border-color:#fecdd3; color:#b91c1c; }
+.lgstat .from{ display:block; font-size:11px; color:#94a3b8; margin-top:3px; }
+.lglist{ max-height:52vh; overflow-y:auto; -webkit-overflow-scrolling:touch; border:1px solid var(--line); border-radius:12px; background:#fff; }
+.lgrow{ display:grid; grid-template-columns:22px minmax(0,1fr) auto; gap:8px; align-items:center; padding:9px 10px; border-bottom:1px solid #eef2f8; cursor:pointer; }
+.lgrow:last-child{ border-bottom:none; }
+.lgrow.used{ opacity:.55; background:#fafcff; cursor:default; }
+.lgrow input[type=checkbox]{ width:19px; height:19px; accent-color:var(--accent); margin:0; }
+.lgt{ min-width:0; }
+.lgtop{ display:flex; align-items:center; gap:6px; font-size:13.5px; word-break:break-word; }
+.lgtop b{ font-weight:700; }
+.lgsub{ font-size:11px; color:var(--muted); margin-top:2px; word-break:break-word; line-height:1.4; }
+.lgused{ font-size:10px; font-weight:800; color:#0e7490; background:#e0f2fe; border:1px solid #bae6fd; border-radius:6px; padding:1px 4px; flex:0 0 auto; }
+.lgr{ display:flex; flex-direction:column; align-items:flex-end; gap:4px; }
+.lgamt{ font-size:13px; font-weight:800; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.lgkind{ font-size:11.5px; padding:2px 4px; border:1px solid var(--line); border-radius:7px; background:#fff; color:var(--ink2); }
+.lgempty{ padding:26px 14px; text-align:center; font-size:12.5px; color:#94a3b8; line-height:1.6; }
+@media(max-width:429px){ .lglist{ max-height:44vh; } }
 
 .seg{ display:flex; gap:6px; flex-wrap:wrap; }
 .seg .sg{
