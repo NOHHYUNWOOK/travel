@@ -15,7 +15,22 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const WDAY = ['일', '월', '화', '수', '목', '금', '토'];
 const SLOTS = ['오전', '오후'];
 const SETTLE_PW = '1019';
-const BUILD = '2026-12-04c';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+/* 이동방법 — 일정 편집 창에서 아이콘으로 고릅니다. moveBy 값이 없는 예전 항목은 차량(🚗)으로 봅니다 */
+const MOVEBY = [
+  { v: 'walk', ic: '🚶', nm: '도보' },
+  { v: 'car', ic: '🚗', nm: '차량' },
+  { v: 'train', ic: '🚆', nm: '기차' },
+  { v: 'bus', ic: '🚌', nm: '버스' },
+  { v: 'flight', ic: '✈️', nm: '비행기' },
+];
+function moveByOf(it) {
+  const v = String((it && it.moveBy) || '').trim();
+  return MOVEBY.some(m => m.v === v) ? v : 'car';
+}
+function moveById(it) { const v = moveByOf(it); return MOVEBY.find(m => m.v === v) || MOVEBY[1]; }
+function moveByIcon(it) { return moveById(it).ic; }
+function moveByLabel(it) { return moveById(it).nm; }
+const BUILD = '2026-12-04d';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -121,6 +136,7 @@ function normItem(o) {
     title: o.title || '',
     memo: o.memo || '',
     moveTime: o.moveTime == null ? '' : String(o.moveTime),   /* 이동시간 — 예: 1시간 30분 */
+    moveBy: o.moveBy == null || o.moveBy === '' ? 'car' : String(o.moveBy),   /* 이동방법  walk·car·train·bus·flight */
     park: o.park || '',
     parkFee: o.parkFee == null ? '' : String(o.parkFee),
     pack: Array.isArray(o.pack) ? o.pack.filter(Boolean) : [],
@@ -294,7 +310,7 @@ function shareSnapshot(t) {
     v: 1, id: t.id, title: t.title, start: t.start, end: t.end,
     items: (t.items || []).map(i => ({
       id: i.id, date: i.date, slot: i.slot, kind: i.kind, title: i.title,
-      memo: i.memo || '', moveTime: i.moveTime || '', park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: (i.pack || []).slice(),
+      memo: i.memo || '', moveTime: i.moveTime || '', moveBy: moveByOf(i), park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: (i.pack || []).slice(),
     })),
     packExtra: (t.packExtra || []).slice(),
     packCheck: Object.assign({}, t.packCheck || {}),
@@ -477,7 +493,7 @@ function familyTripSnap(t) {
     id: t.id, title: t.title, start: t.start, end: t.end,
     items: (t.items || []).map(i => ({
       id: i.id, date: i.date, slot: i.slot, kind: i.kind, title: i.title,
-      memo: i.memo || '', moveTime: i.moveTime || '', park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: (i.pack || []).slice(),
+      memo: i.memo || '', moveTime: i.moveTime || '', moveBy: moveByOf(i), park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: (i.pack || []).slice(),
     })),
     packExtra: (t.packExtra || []).slice(),
     packCheck: Object.assign({}, t.packCheck || {}),
@@ -1119,7 +1135,7 @@ function parkFeeText(it) {
 function moveTimeCell(it) {
   const v = String((it && it.moveTime) || '').trim();
   if (!v) return '<span style="color:#c6d3e2">—</span>';
-  return '<span class="mvt">🚗 ' + esc(v) + '</span>';
+  return '<span class="mvt" title="이동방법 · ' + moveByLabel(it) + '">' + moveByIcon(it) + ' ' + esc(v) + '</span>';
 }
 function parkLink(it) {
   const label = String(it.park || '').trim();
@@ -1285,7 +1301,7 @@ function mobileDays(t, variantIn) {
         if (variant === 'schedule') {
           /* 비고 줄은 🚗 이동시간 · 메모만 — 주차는 🅿️ 주차 탭에서 봅니다 */
           const parts = [];
-          if (String(it.moveTime || '').trim()) parts.push('🚗 ' + esc(String(it.moveTime).trim()));
+          if (String(it.moveTime || '').trim()) parts.push(moveByIcon(it) + ' ' + esc(String(it.moveTime).trim()));
           if (it.memo) parts.push(esc(it.memo));
           const sub = parts.length ? '<span class="sub">' + parts.join(' · ') + '</span>' : '';
           h += '<div class="mrow sch' + (readOnly ? ' ro' : '') + '" data-id="' + it.id + '"' + (!readOnly && editOn ? ' data-act="item:edit"' : '') + '>' +
@@ -1475,6 +1491,9 @@ function itemModal(t, item, pre) {
   const it = item || { date: (pre && pre.date) || t.start, slot: (pre && pre.slot) || '오전', kind: '일정', title: '', memo: '', moveTime: '', park: '', parkFee: '', pack: [], budget: '', spend: '' };
   const dates = groupsOf(t).map(g => g.date);
   const kindOpts = ST.kinds.map(k => '<button type="button" class="sg' + (k === it.kind ? ' on' : '') + '" data-act="pick:kind" data-v="' + esc(k) + '">' + esc(k) + '</button>').join('');
+  /* 이동방법 아이콘 5종 — 도보·차량·기차·버스·비행기 */
+  const mvNow = moveByOf(it);
+  const moveOpts = MOVEBY.map(m => '<button type="button" class="sg ic' + (m.v === mvNow ? ' on' : '') + '" data-act="pick:moveby" data-v="' + m.v + '" title="' + m.nm + '" aria-label="' + m.nm + '">' + m.ic + '</button>').join('');
   const parkOpts = parkChipHtml(it.park || '');
   openLayer('<div class="mask" data-mask><div class="modal" role="dialog" aria-modal="true">' +
     '<div class="mhead"><h3>' + (isNew ? '항목 추가' : '항목 수정') + '</h3><button class="iconbtn ghost" data-act="modal:close">✕</button></div>' +
@@ -1487,8 +1506,9 @@ function itemModal(t, item, pre) {
     '<div class="chipadd" id="kindAdd" hidden><input id="newKind" placeholder="새 구분 이름 (예: 카페)" enterkeyhint="done"><button type="button" class="btn sm" data-act="add:kind-save">추가</button></div></div>' +
     '<div class="field"><label>항목</label><input class="txt" id="iTitle" value="' + esc(it.title) + '" placeholder="예: 조당피정미소" autocomplete="off"></div>' +
     '<div class="field"><label>메모</label><input class="txt" id="iMemo" value="' + esc(it.memo) + '" placeholder="예: 옥빙수, 올래떡, 옥강정" autocomplete="off"></div>' +
-    '<div class="field"><label>이동시간</label><input class="txt" id="iMove" value="' + esc(it.moveTime || '') + '" placeholder="예: 1시간 30분 · 45분" autocomplete="off">' +
-    '<p class="hint">일정 탭 <b>항목</b> 오른쪽 <b>이동시간</b> 칸에 그대로 보입니다. 비워 두면 — 로 나옵니다.</p></div>' +
+    '<div class="field"><label>이동시간 · 이동방법</label><input class="txt" id="iMove" value="' + esc(it.moveTime || '') + '" placeholder="예: 1시간 30분 · 45분" autocomplete="off">' +
+    '<div class="seg movby" id="iMoveBy">' + moveOpts + '</div>' +
+    '<p class="hint">고른 아이콘은 일정 탭 비고줄에서 <b>🚶 10분</b> 처럼 이동시간 앞에 붙습니다(고르지 않으면 🚗). 아이콘은 누르면 바로 바뀝니다.</p></div>' +
     '<div class="field"><label>주차</label><input class="txt" id="iPark" value="' + esc(it.park || '') + '" placeholder="주차장 이름 (예: 정선공영주차장)" autocomplete="off">' +
     '<div class="seg" id="iParkChips" style="margin-top:8px">' + parkOpts + '</div>' +
     '<div class="chipadd" id="parkAdd" hidden><input id="newPark" placeholder="새 주차 옵션 (예: 공영주차장)" enterkeyhint="done"><button type="button" class="btn sm" data-act="add:park-save">추가</button></div>' +
@@ -1506,7 +1526,7 @@ function itemModal(t, item, pre) {
     '<button class="btn ghost" data-act="modal:close">취소</button>' +
     '<button class="btn primary" data-act="item:save" data-id="' + (it.id || '') + '">' + (isNew ? '추가' : '저장') + '</button></div>' +
     '</div></div>');
-  UI.itemModal = { trip: t, item: it, isNew: isNew, slot: it.slot, kind: it.kind, park: it.park || '' };
+  UI.itemModal = { trip: t, item: it, isNew: isNew, slot: it.slot, kind: it.kind, park: it.park || '', moveBy: moveByOf(it) };
   setTimeout(() => { const el = $('#iTitle'); if (el) el.focus(); }, 60);
 }
 
@@ -1515,7 +1535,8 @@ function readItemModal() {
   const parkEl = $('#iPark');
   return {
     date: $('#iDate').value, slot: m.slot, kind: m.kind, title: $('#iTitle').value.trim(),
-    memo: $('#iMemo').value.trim(), moveTime: $('#iMove') ? $('#iMove').value.trim() : (m.item && m.item.moveTime) || '', park: parkEl ? parkEl.value.trim() : (m.park || ''),
+    memo: $('#iMemo').value.trim(), moveTime: $('#iMove') ? $('#iMove').value.trim() : (m.item && m.item.moveTime) || '',
+    moveBy: m.moveBy || moveByOf(m.item), park: parkEl ? parkEl.value.trim() : (m.park || ''),
     parkFee: $('#iParkFee').value.trim(), pack: splitPack($('#iPack').value),
     budget: $('#iBudget').value.trim(), spend: $('#iSpend').value.trim(),
   };
@@ -2005,6 +2026,12 @@ function act(name, el, e) {
     case 'item:down': { if (moveItem(t, el.dataset.id, 1)) { rerenderTrip(); const it2 = findItem(t, el.dataset.id); if (UI.itemModal && it2) itemModal(t, it2); } break; }
     /* --- pick / add options in modal --- */
     case 'pick:slot': { UI.itemModal.slot = el.dataset.v; $$('#iSlot .sg').forEach(b => b.classList.toggle('on', b.dataset.v === el.dataset.v)); break; }
+    case 'pick:moveby': {
+      const v = el.dataset.v; if (!MOVEBY.some(m => m.v === v)) break;
+      UI.itemModal.moveBy = v;
+      $$('#iMoveBy .sg').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+      break;
+    }
     case 'pick:kind': {
       const v = el.dataset.v; UI.itemModal.kind = v;
       $$('#iKind .sg').forEach(b => { if (b.dataset.v != null) b.classList.toggle('on', b.dataset.v === v); });
@@ -2347,7 +2374,7 @@ function shareTripFrom(raw) {
   const o = Object.assign({}, raw);
   o.items = (Array.isArray(raw.items) ? raw.items : []).map(i => ({
     id: i.id, date: i.date, slot: i.slot, kind: i.kind, title: i.title,
-    memo: i.memo || '', moveTime: i.moveTime || '', park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: Array.isArray(i.pack) ? i.pack : [],
+    memo: i.memo || '', moveTime: i.moveTime || '', moveBy: moveByOf(i), park: i.park || '', parkFee: i.parkFee == null ? '' : String(i.parkFee), pack: Array.isArray(i.pack) ? i.pack : [],
   }));
   delete o.budget; delete o.spend; delete o.share; delete o.r2;
   const trip = normTrip(o);
