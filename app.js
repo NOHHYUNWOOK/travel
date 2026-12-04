@@ -15,7 +15,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const WDAY = ['일', '월', '화', '수', '목', '금', '토'];
 const SLOTS = ['오전', '오후'];
 const SETTLE_PW = '1019';
-const BUILD = '2026-12-04a';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+const BUILD = '2026-12-04c';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -1164,14 +1164,17 @@ function tableHtml(t, variantIn) {
   const readOnly = variantIn === 'ref' || shareMode();
   const variant = variantIn === 'ref' ? 'schedule' : variantIn;
   const editOn = editMode();
-  /* 행 편집 버튼 — 일정·주차·준비물 탭 모두 편집 모드(🔓)일 때 관리 열을 만들고, 잠금이면 열 자체를 숨깁니다 */
-  const showActs = (variant === 'schedule' || variant === 'park' || variant === 'packing') && !readOnly && editOn;
+  /* 관리 열 — 준비물 탭만 ✎ 편집 버튼을 두고, 일정 탭은 ⠿ 순서 손잡이만 남깁니다(수정은 항목을 눌러서).
+     주차 탭은 ✎ 편집 버튼이 없어져 열 자체를 만들지 않고, 잠금(🔒)이면 어느 탭이든 열이 없습니다 */
+  const showActs = variant === 'packing' && !readOnly && editOn;
+  const gripCol = variant === 'schedule' && !readOnly && editOn;   /* ⠿ 순서 손잡이만 있는 슬림 열 */
+  const hasActCol = showActs || gripCol;
   const groups = groupsOf(t);
   const cols = COLS[variant] || [];
   const heads = [{ key: 'date', label: '일정', cls: 'c-date', span: 2 },
     { key: 'kind', label: '구분', cls: 'c-kind' }, { key: 'title', label: '항목', cls: '' }]
     .concat(cols.map(c => ({ key: c.key, label: c.label, cls: c.cls || '' })))
-    .concat(showActs ? [{ key: 'act', label: '관리', cls: 'c-act wid' }] : []);
+    .concat(hasActCol ? [{ key: 'act', label: '관리', cls: 'c-act' + (gripCol ? ' slim' : ' wid') }] : []);
   /* 칸 너비 손잡이는 편집 모드(🔓)에서만 — 잠금 상태에서는 실수로 너비가 바뀌지 않습니다 */
   const showGrip = pcTable() && editOn;
   let h = '<div class="gridwrap"><table class="grid"><thead><tr>' +
@@ -1188,12 +1191,15 @@ function tableHtml(t, variantIn) {
       else s.items.forEach(it => rows.push({ slot: s.slot, item: it }));
     });
     rows.forEach((r, idx) => {
-      h += '<tr' + (r.item ? ' data-id="' + r.item.id + '"' : '') + (idx === 0 ? ' class="daytop"' : '') + '>';
+      /* 잠금을 풀었을 때는 일정·주차 행 아무 데나 눌러 그 항목 편집 창이 열립니다 —
+         안쪽의 주차요금 입력·주차장 이름·📍 지도 링크 클릭은 그대로 통과시킵니다(클릭 처리부에서 걸러 냄) */
+      const rowTap = r.item && !readOnly && editOn && (variant === 'schedule' || variant === 'park');
+      h += '<tr' + (r.item ? ' data-id="' + r.item.id + '"' : '') + (rowTap ? ' data-act="item:edit"' : '') + (idx === 0 ? ' class="daytop"' : '') + '>';
       if (idx === 0) h += '<td class="datecell" rowspan="' + rows.length + '">' + dNum(g.date) + '<span class="dw">(' + dDayName(g.date) + ')</span></td>';
       if (idx === 0 || rows[idx - 1].slot !== r.slot) h += '<td class="slotcell" rowspan="' + spans[r.slot] + '">' + r.slot + '</td>';
       if (!r.item) {
         const canAdd = !readOnly && editOn && variant === 'schedule';   /* 항목 추가는 일정 탭에서만 */
-        h += '<td class="c-kind"></td><td class="tcell" colspan="' + (1 + cols.length + (showActs ? 1 : 0)) + '">' +
+        h += '<td class="c-kind"></td><td class="tcell" colspan="' + (1 + cols.length + (hasActCol ? 1 : 0)) + '">' +
           (canAdd ? '<button class="addslot" data-act="item:new" data-date="' + g.date + '" data-slot="' + r.slot + '">＋ ' + r.slot + ' 항목 추가</button>' : '<span class="addslot off">—</span>') + '</td>';
         return;
       }
@@ -1222,19 +1228,15 @@ function tableHtml(t, variantIn) {
           '<td class="c-money">' + moneyInput(it, 'spend', '–') + '</td>' +
           '<td class="c-money">' + diffSpan(d) + '</td>';
       }
-      if (showActs) {
-        if (variant === 'park') {
-          /* 주차 탭 — 편집 버튼 하나만(삭제는 편집 창에서), 잠금 상태에서는 이 열 자체가 없음 */
-          h += '<td class="c-act"><div class="rowacts edt">' +
-            '<button class="ebtn" data-act="item:edit" data-id="' + it.id + '" title="주차 정보 수정·삭제">✎ 편집</button></div></td>';
-        } else if (variant === 'packing') {
+      if (hasActCol) {
+        if (showActs) {
           /* 준비물 탭 — 이 항목의 준비물을 편집 창에서 고칩니다 */
           h += '<td class="c-act"><div class="rowacts edt">' +
             '<button class="ebtn" data-act="item:edit" data-id="' + it.id + '" title="이 항목의 준비물 수정">✎ 편집</button></div></td>';
         } else {
+          /* 일정 탭 — 순서를 바꾸는 ⠿ 손잡이만 (수정·삭제는 행을 눌러 편집 창에서) */
           h += '<td class="c-act"><div class="rowacts edt">' +
-            '<span class="rdrag" data-drag="' + it.id + '" role="button" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기">⠿</span>' +
-            '<button class="ebtn" data-act="item:edit" data-id="' + it.id + '" title="항목 수정·삭제">✎ 편집</button></div></td>';
+            '<span class="rdrag" data-drag="' + it.id + '" role="button" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기">⠿</span></div></td>';
         }
       }
       h += '</tr>';
@@ -1250,7 +1252,7 @@ function tableHtml(t, variantIn) {
     /* 주차요금 합계 — 주차장 칸까지 묶고, 관리 열이 있으면 빈 칸 하나 더 */
     h += '<tfoot><tr><td colspan="5" style="text-align:right;color:#475569">주차요금 합계</td>' +
       '<td class="c-parkfee">' + (hasP ? '<span class="money">' + fmtWon(sumP) + '</span>' : '<span style="color:#a8b4c4">–</span>') + '</td>' +
-      (showActs ? '<td class="c-act"></td>' : '') + '</tr></tfoot>';
+      (hasActCol ? '<td class="c-act"></td>' : '') + '</tr></tfoot>';
   }
   h += '</table></div>' + (readOnly ? '' : '<p class="hint" style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">' + tableHint(variant, editOn) + '</p>');
   return h;
@@ -1259,8 +1261,8 @@ function tableHtml(t, variantIn) {
 function tableHint(variant, editOn) {
   if (!editOn && variant === 'packing') return '🔒 잠금 상태 — <b>준비물 체크</b>는 지금도 됩니다. <b>추가·빼기</b>와 <b>일정별 준비물 수정</b>은 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 됩니다.';
   if (!editOn) return '🔒 잠금 상태 — 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 ' + (variant === 'schedule' ? '<b>항목 수정·순서 변경</b>과 ' : variant === 'park' ? '<b>주차 정보 수정</b>과 ' : '') + '<b>칸 너비 조절</b>을 할 수 있습니다.';
-  if (variant === 'schedule') return '· 행의 <b>✎ 편집</b>으로 고치고(삭제는 편집 창에서), 행 오른쪽 <b>⠿</b> 를 끌면 순서가 바뀝니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
-  if (variant === 'park') return '· 행의 <b>✎ 편집</b>에서 주차장·요금을 고치고 지웁니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
+  if (variant === 'schedule') return '· 행을 누르면 편집 창이 열리고(삭제도 편집 창에서), 오른쪽 끝 <b>⠿</b> 를 끌면 순서가 바뀝니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
+  if (variant === 'park') return '· 행을 누르면 주차 정보 편집 창이 열립니다 — 주차장 이름·주차요금은 칸에서 바로 고칠 수도 있습니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
   if (variant === 'packing') return '· 준비물을 눌러 체크하고, 행의 <b>✎ 편집</b>에서 그 항목의 준비물을 고칩니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
   return pcTable() ? '· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '';
 }
@@ -1288,8 +1290,7 @@ function mobileDays(t, variantIn) {
           const sub = parts.length ? '<span class="sub">' + parts.join(' · ') + '</span>' : '';
           h += '<div class="mrow sch' + (readOnly ? ' ro' : '') + '" data-id="' + it.id + '"' + (!readOnly && editOn ? ' data-act="item:edit"' : '') + '>' +
             (readOnly || !editOn ? '' : '<span class="mgrip" data-drag="' + it.id + '" role="button" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기">⠿</span>') +
-            badge(it.kind) + '<div class="mt">' + esc(it.title) + sub + '</div>' +
-            (readOnly || !editOn ? '' : '<button class="ebtn sm" data-act="item:edit" data-id="' + it.id + '">✎ 편집</button>') + '</div>';
+            badge(it.kind) + '<div class="mt">' + esc(it.title) + sub + '</div></div>';
           return;
         }
         let sub = '', mv = '';
@@ -1321,7 +1322,7 @@ function mobileSchedule(t, variant) {
   if (!(variant === 'ref' || shareMode())) {
     if (variant === 'schedule') {
       hint = on
-        ? '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">· <b>✎ 편집</b>으로 고치고(삭제는 편집 창에서), 왼쪽 <b>⠿</b> 를 끌면 순서가 바뀝니다.</p>'
+        ? '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">· 항목을 누르면 편집 창이 열리고(삭제도 편집 창에서), 왼쪽 <b>⠿</b> 를 끌면 순서가 바뀝니다.</p>'
         : '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">🔒 잠금 상태 — 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 항목을 고치거나 순서를 바꿀 수 있습니다.</p>';
     } else if (variant === 'packing') {
       hint = on
@@ -1347,11 +1348,9 @@ function mobileParkDays(t) {
       s.items.forEach(it => {
         const fv = moneyVal(it.parkFee);
         if (fv != null) { total += fv; has = true; }
-        h += '<div class="mpk"><div class="mpk-h">' + badge(it.kind) +
+        h += '<div class="mpk"' + (readOnly || !editOn ? '' : ' data-act="item:edit" data-id="' + it.id + '"') + '><div class="mpk-h">' + badge(it.kind) +
           '<span class="t">' + esc(it.title) + '</span>' +
-          (it.memo ? '<span class="m">' + esc(it.memo) + '</span>' : '') +
-          (readOnly || !editOn ? '' : '<span class="mpk-acts">' +
-            '<button class="ebtn sm" data-act="item:edit" data-id="' + it.id + '">✎ 편집</button></span>') + '</div>' +
+          (it.memo ? '<span class="m">' + esc(it.memo) + '</span>' : '') + '</div>' +
           '<div class="mpk-f"><span class="lb">주차장</span>' + (readOnly || !editOn ? parkLink(it) : parkEditor(it)) + '</div>' +
           '<div class="mpk-f"><span class="lb">주차요금</span><span class="amtwrap">' + (readOnly || !editOn ? parkFeeText(it) : moneyInput(it, 'parkFee', '–')) + '</span></div></div>';
       });
@@ -1360,7 +1359,7 @@ function mobileParkDays(t) {
   }).join('<div class="mdaysep"></div>');
   return html + '<div class="mpksum">주차요금 합계 <b>' + (has ? fmtWon(total) : '–') + '</b></div>' +
     (readOnly ? '' : editOn
-      ? '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:8px 4px 0">· 주차장 이름을 적으면 <b>📍 지도</b>를 눌러 네이버 지도에서 바로 찾습니다. <b>✎ 편집</b>에서 고치고 지웁니다.</p>'
+      ? '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:8px 4px 0">· 항목을 누르면 주차 정보 편집 창이 열립니다. 주차장·요금은 칸에서 바로 입력하고, <b>📍 지도</b>로 네이버 지도에서 찾습니다.</p>'
       : '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:8px 4px 0">🔒 잠금 상태 — 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 주차 정보를 고칠 수 있습니다.</p>');
 }
 function refTable(t) { return UI.mobile ? mobileSchedule(t, 'ref') : tableHtml(t, 'ref'); }
@@ -2100,6 +2099,10 @@ document.addEventListener('click', e => {
   if (!el) return;   /* 배경(마스크)을 잘못 눌러도 편집 창이 닫히지 않습니다 — ✕·취소·저장으로만 닫힘 */
   const name = el.dataset.act;
   if (name === 'pack:del') e.stopPropagation();
+  /* 항목 행·카드 어디를 눌러도 편집 창이 열리되, 안쪽의 주차장 이름·주차요금 입력과
+     📍 지도 링크·준비물 체크칩·드래그 손잡이는 각자 하던 대로 동작하게 통과시킵니다 */
+  if (name === 'item:edit' && el.matches('tr, .mrow, .mpk') &&
+      e.target.closest('input, textarea, select, a, button, label, .pchip, .colgrip')) return;
   act(name, el, e);
 });
 document.addEventListener('submit', e => {

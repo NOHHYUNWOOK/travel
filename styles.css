@@ -599,6 +599,11 @@ details.help code{ background:#f1f5f9; padding:1px 5px; border-radius:5px; font-
 .ebtn:disabled{ color:#9aa8bb; background:#f1f5f9; border-color:#e5ebf3; cursor:not-allowed; }
 .ebtn:disabled:hover{ background:#f1f5f9; }
 .grid .c-act.wid{ width:122px; }
+/* 일정 탭 관리 열은 ⠿ 손잡이 하나뿐 — 열을 손잡이 폭으로 줄입니다 */
+.grid .c-act.slim{ width:46px; }
+/* 잠금을 풀면 행·카드를 눌러 편집 창이 열립니다 — 누를 수 있다는 걸 커서로 알려 줍니다 */
+.grid tbody tr[data-act="item:edit"]{ cursor:pointer; }
+.mrow.sch[data-act="item:edit"], .mpk[data-act="item:edit"]{ cursor:pointer; }
 .addslot.off{ color:#c6d3e2; }
 
 /* 모바일 일정 행 — 손잡이 + 구분 배지 + 제목 + 큰 편집 버튼 */
