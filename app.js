@@ -1198,8 +1198,9 @@ function tableHtml(t, variantIn) {
         return;
       }
       const it = r.item;
-      const preview = (variant === 'schedule') && (it.memo || it.park)
-        ? '<span class="tsub">' + [(it.park ? '🅿️ ' + esc(it.park) : ''), esc(it.memo)].filter(Boolean).join(' · ') + '</span>' : '';
+      /* 항목 아래 비고 줄은 메모만 — 주차는 🅿️ 주차 탭에서 봅니다 */
+      const preview = (variant === 'schedule') && it.memo
+        ? '<span class="tsub">' + esc(it.memo) + '</span>' : '';
       h += '<td class="c-kind">' + badge(it.kind) + '</td><td class="tcell">' + esc(it.title) + preview + '</td>';
       if (variant === 'memo') h += '<td>' + ((readOnly || !editOn)
         ? (it.memo ? '<span class="roc roc-memo">' + esc(it.memo) + '</span>' : '<span style="color:#c6d3e2">—</span>')
@@ -1280,9 +1281,9 @@ function mobileDays(t, variantIn) {
       s.items.forEach(it => {
         /* 📅 일정 탭 — 큰 편집 버튼 하나 + 왼쪽 손잡이로 끌어서 순서 바꾸기 (삭제는 편집 창에서) */
         if (variant === 'schedule') {
+          /* 비고 줄은 🚗 이동시간 · 메모만 — 주차는 🅿️ 주차 탭에서 봅니다 */
           const parts = [];
           if (String(it.moveTime || '').trim()) parts.push('🚗 ' + esc(String(it.moveTime).trim()));
-          if (it.park) parts.push('🅿️ ' + esc(it.park));
           if (it.memo) parts.push(esc(it.memo));
           const sub = parts.length ? '<span class="sub">' + parts.join(' · ') + '</span>' : '';
           h += '<div class="mrow sch' + (readOnly ? ' ro' : '') + '" data-id="' + it.id + '"' + (!readOnly && editOn ? ' data-act="item:edit"' : '') + '>' +
@@ -1292,7 +1293,7 @@ function mobileDays(t, variantIn) {
           return;
         }
         let sub = '', mv = '';
-        if (variant === 'schedule') sub = (it.memo || it.park) ? '<span class="sub">' + [(it.park ? '🅿️ ' + esc(it.park) : ''), esc(it.memo)].filter(Boolean).join(' · ') + '</span>' : '';
+        if (variant === 'schedule') sub = it.memo ? '<span class="sub">' + esc(it.memo) + '</span>' : '';
         if (variant === 'memo') mv = it.memo ? esc(it.memo) : '<span style="color:#c6d3e2">메모</span>';
         else if (variant === 'packing') {
           const chips = it.pack && it.pack.length ? '<div class="pchips">' + it.pack.map(n => '<button class="pchip' + (chk[n] ? ' done' : '') + '" data-act="' + (shareMode() ? 'share:pack' : 'pack:toggle') + '" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div>' : '';
