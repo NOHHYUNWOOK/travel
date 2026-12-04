@@ -30,7 +30,7 @@ function moveByOf(it) {
 function moveById(it) { const v = moveByOf(it); return MOVEBY.find(m => m.v === v) || MOVEBY[1]; }
 function moveByIcon(it) { return moveById(it).ic; }
 function moveByLabel(it) { return moveById(it).nm; }
-const BUILD = '2026-12-04f';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+const BUILD = '2026-12-04h';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -166,7 +166,8 @@ function normState(o) {
   if (Array.isArray(o.trips)) s.trips = o.trips.map(normTrip).filter(Boolean);
   if (Array.isArray(o.years)) s.years = o.years.map(Number).filter(n => n > 1990 && n < 2200);
   if (Array.isArray(o.kinds)) { const k = o.kinds.filter(x => typeof x === 'string' && x.trim()); if (k.length) s.kinds = k; }
-  if (Array.isArray(o.parks)) { const p = o.parks.filter(x => typeof x === 'string' && x.trim()); if (p.length) s.parks = p; }
+  if (Array.isArray(o.parks)) s.parks = o.parks.filter(x => typeof x === 'string' && x.trim());
+  /* 빈 목록도 그대로 둡니다 — 사용자가 주차 옵션을 모두 지웠을 때 기본값이 되살아나지 않게 */
   s.updatedAt = Number(o.updatedAt) || 0;
   /* 갤러리(R2) 설정 — 비공개 저장소로만 다니고 공개 저장소에는 절대 들어가지 않습니다 */
   if (o.r2 && typeof o.r2 === 'object') {
@@ -1256,17 +1257,15 @@ function tableHtml(t, variantIn) {
   const readOnly = variantIn === 'ref' || shareMode();
   const variant = variantIn === 'ref' ? 'schedule' : variantIn;
   const editOn = editMode();
-  /* 관리 열 — 준비물 탭만 ✎ 편집 버튼을 두고, 일정 탭은 ⠿ 순서 손잡이만 남깁니다(수정은 항목을 눌러서).
-     주차 탭은 ✎ 편집 버튼이 없어져 열 자체를 만들지 않고, 잠금(🔒)이면 어느 탭이든 열이 없습니다 */
-  const showActs = variant === 'packing' && !readOnly && editOn;
-  const gripCol = variant === 'schedule' && !readOnly && editOn;   /* ⠿ 순서 손잡이만 있는 슬림 열 */
-  const hasActCol = showActs || gripCol;
+  /* 주차·준비물 탭은 ✎ 편집 버튼이 없어져 열 자체를 만들지 않고(칸에 바로 입력·행을 눌러 편집 창),
+     관리 열은 일정 탭의 ⠿ 순서 손잡이 하나뿐입니다. 잠금(🔒)이면 어느 탭이든 열이 없습니다 */
+  const hasActCol = variant === 'schedule' && !readOnly && editOn;   /* ⠿ 순서 손잡이만 있는 슬림 열 */
   const groups = groupsOf(t);
   const cols = COLS[variant] || [];
   const heads = [{ key: 'date', label: '일정', cls: 'c-date', span: 2 },
     { key: 'kind', label: '구분', cls: 'c-kind' }, { key: 'title', label: '항목', cls: '' }]
     .concat(cols.map(c => ({ key: c.key, label: c.label, cls: c.cls || '' })))
-    .concat(hasActCol ? [{ key: 'act', label: '관리', cls: 'c-act' + (gripCol ? ' slim' : ' wid') }] : []);
+    .concat(hasActCol ? [{ key: 'act', label: '관리', cls: 'c-act slim' }] : []);
   /* 칸 너비 손잡이는 편집 모드(🔓)에서만 — 잠금 상태에서는 실수로 너비가 바뀌지 않습니다 */
   const showGrip = pcTable() && editOn;
   let h = '<div class="gridwrap"><table class="grid' + (hasActCol ? ' hasact' : '') + '"><thead><tr>' +
@@ -1285,7 +1284,7 @@ function tableHtml(t, variantIn) {
     rows.forEach((r, idx) => {
       /* 잠금을 풀었을 때는 일정·주차 행 아무 데나 눌러 그 항목 편집 창이 열립니다 —
          안쪽의 주차요금 입력·주차장 이름·📍 지도 링크 클릭은 그대로 통과시킵니다(클릭 처리부에서 걸러 냄) */
-      const rowTap = r.item && !readOnly && editOn && (variant === 'schedule' || variant === 'park');
+      const rowTap = r.item && !readOnly && editOn && (variant === 'schedule' || variant === 'park' || variant === 'packing');
       h += '<tr' + (r.item ? ' data-id="' + r.item.id + '"' : '') + (rowTap ? ' data-act="item:edit"' : '') + (idx === 0 ? ' class="daytop"' : '') + '>';
       if (idx === 0) h += '<td class="datecell" rowspan="' + rows.length + '">' + dNum(g.date) + '<span class="dw">(' + dDayName(g.date) + ')</span></td>';
       if (idx === 0 || rows[idx - 1].slot !== r.slot) h += '<td class="slotcell" rowspan="' + spans[r.slot] + '">' + r.slot + '</td>';
@@ -1310,7 +1309,12 @@ function tableHtml(t, variantIn) {
           '<td class="c-parkfee">' + (readOnly || !editOn ? parkFeeText(it) : moneyInput(it, 'parkFee', '–')) + '</td>';
       }
       else if (variant === 'schedule') h += '<td class="c-move">' + moveTimeCell(it) + '</td>';
-      else if (variant === 'packing') h += '<td>' + packChips(t, it) + '</td>';
+      else if (variant === 'packing') {
+        /* 잠금(🔒)에는 칩을 눌러 체크만, 잠금을 풀면(🔓) 칸에 바로 적습니다 — 쉼표로 구분 */
+        h += '<td class="c-pack">' + ((readOnly || !editOn)
+          ? packChips(t, it)
+          : '<input class="cell-input packin" data-pack="' + it.id + '" value="' + esc((it.pack || []).join(', ')) + '" placeholder="옷, 속옷, 양말" aria-label="준비물" autocomplete="off">') + '</td>';
+      }
       else if (variant === 'settle') {
         const d = diffOf(it);
         const b = moneyVal(it.budget), s = moneyVal(it.spend);
@@ -1321,15 +1325,9 @@ function tableHtml(t, variantIn) {
           '<td class="c-money">' + diffSpan(d) + '</td>';
       }
       if (hasActCol) {
-        if (showActs) {
-          /* 준비물 탭 — 이 항목의 준비물을 편집 창에서 고칩니다 */
-          h += '<td class="c-act"><div class="rowacts edt">' +
-            '<button class="ebtn" data-act="item:edit" data-id="' + it.id + '" title="이 항목의 준비물 수정">✎ 편집</button></div></td>';
-        } else {
-          /* 일정 탭 — 순서를 바꾸는 ⠿ 손잡이만 (수정·삭제는 행을 눌러 편집 창에서) */
-          h += '<td class="c-act"><div class="rowacts edt">' +
-            '<span class="rdrag" data-drag="' + it.id + '" role="button" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기">⠿</span></div></td>';
-        }
+        /* 일정 탭 — 순서를 바꾸는 ⠿ 손잡이만 (수정·삭제는 행을 눌러 편집 창에서) */
+        h += '<td class="c-act"><div class="rowacts edt">' +
+          '<span class="rdrag" data-drag="' + it.id + '" role="button" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기">⠿</span></div></td>';
       }
       h += '</tr>';
     });
@@ -1355,7 +1353,7 @@ function tableHint(variant, editOn) {
   if (!editOn) return '';
   if (variant === 'schedule') return '· 행을 누르면 편집 창이 열리고(삭제도 편집 창에서), 오른쪽 끝 <b>⠿</b> 를 끌면 순서가 바뀝니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
   if (variant === 'park') return '· 행을 누르면 주차 정보 편집 창이 열립니다 — 주차장 이름·주차요금은 칸에서 바로 고칠 수도 있습니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
-  if (variant === 'packing') return '· 준비물을 눌러 체크하고, 행의 <b>✎ 편집</b>에서 그 항목의 준비물을 고칩니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
+  if (variant === 'packing') return '· 준비물 칸을 눌러 바로 적으면(쉼표로 구분) 그대로 저장되고, 행을 누르면 그 항목 편집 창이 열립니다. 칩을 눌러 체크하는 건 잠금(🔒) 상태에서도 됩니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
   return pcTable() ? '· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '';
 }
 
@@ -1390,9 +1388,14 @@ function mobileDays(t, variantIn) {
         if (variant === 'memo') mv = it.memo ? esc(it.memo) : '<span style="color:#c6d3e2">메모</span>';
         else if (variant === 'packing') {
           const chips = it.pack && it.pack.length ? '<div class="pchips">' + it.pack.map(n => '<button class="pchip' + (chk[n] ? ' done' : '') + '" data-act="' + (shareMode() ? 'share:pack' : 'pack:toggle') + '" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div>' : '';
-          /* 잠금을 풀었을 때만 — 이 항목의 준비물을 고치는 ✎ 편집 버튼 */
-          const pkbtn = (readOnly || !editOn) ? '' : '<button class="ebtn xs" data-act="item:edit" data-id="' + it.id + '" title="이 항목의 준비물 수정">✎ 편집</button>';
-          mv = '<div class="mvpk">' + pkbtn + (chips || (!pkbtn ? '<span style="color:#c6d3e2">—</span>' : '')) + '</div>';
+          /* 잠금을 풀면(🔓) 칸에 바로 적고, 잠금(🔒)이면 칩을 눌러 체크만 */
+          if (!readOnly && editOn) {
+            h += '<div class="mrow pk2' + (readOnly ? ' ro' : '') + '"' + (readOnly ? '' : ' data-act="item:edit" data-id="' + it.id + '"') + '>' + badge(it.kind) +
+              '<div class="mt">' + esc(it.title) + sub + '</div>' +
+              '<div class="mv pk"><input class="cell-input packin" data-pack="' + it.id + '" value="' + esc((it.pack || []).join(', ')) + '" placeholder="옷, 속옷, 양말" aria-label="' + esc(it.title) + ' 준비물" autocomplete="off"></div></div>';
+            return;
+          }
+          mv = chips || '<span style="color:#c6d3e2">—</span>';
         }
         else if (variant === 'settle') {
           const b = moneyVal(it.budget), s2 = moneyVal(it.spend);
@@ -1418,7 +1421,7 @@ function mobileSchedule(t, variant) {
         : '';
     } else if (variant === 'packing') {
       hint = on
-        ? '<p style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">· 준비물을 눌러 체크하고, <b>✎ 편집</b>에서 그 항목의 준비물을 고칩니다.</p>'
+        ? '<p style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">· 준비물 칸에 바로 적으면(쉼표로 구분) 저장됩니다. 항목을 누르면 편집 창이 열리고, 칩 체크는 잠금(🔒) 상태에서도 됩니다.</p>'
         : '';
     } else {
     }
@@ -1477,7 +1480,7 @@ function packingTab(t) {
         : '')) + '</div>';
   return bar + '<div class="tabbody">' + head +
     '<div style="display:flex;align-items:center;gap:8px;margin:16px 2px 8px"><h3 style="font-size:15px">일정별 준비물</h3>' +
-    '<span style="font-size:12px;color:#93a3b8">항목마다 무엇을 챙길지 — 눌러서 체크</span></div>' +
+    '<span style="font-size:12px;color:#93a3b8">' + (on ? '칸에 바로 입력 · 항목을 누르면 편집 창' : '항목마다 무엇을 챙길지 — 눌러서 체크') + '</span></div>' +
     grid(t, 'packing') + '</div>';
 }
 
@@ -1540,27 +1543,73 @@ function tripModal(trip) {
   ss.addEventListener('change', sync); ee.addEventListener('change', sync);
 }
 
+/* 주차 칩 줄 — 옵션 고르기·＋ 새 주차 바로 옆에 ✎ 수정·삭제를 두어, 목록이 보이는 자리에서 바로 정리합니다 */
+const PARK_BASE = ['도보', '매장앞'];
 function parkChipHtml(curIn) {
   const cur = curIn != null ? curIn : ((UI.itemModal && UI.itemModal.park) || '');
+  const open = !!UI.parkMgr;
   return ['', ...ST.parks].map(p => '<button type="button" class="sg' + (cur === p ? ' on' : '') + '" data-act="pick:park" data-v="' + esc(p) + '">' + (p || '없음') + '</button>').join('') +
-    '<button type="button" class="sg add" data-act="add:park">＋ 새 주차</button>';
+    '<button type="button" class="sg add" data-act="add:park">＋ 새 주차</button>' +
+    '<button type="button" class="sg mgr' + (open ? ' on' : '') + '" data-act="park:mgr" aria-expanded="' + (open ? 'true' : 'false') + '" title="주차 옵션 이름 고치기·지우기">✎ 수정·삭제</button>';
 }
-/* 주차 옵션 관리 — ⚙️ 설정과 항목 수정 안에서 같은 목록을 고칩니다 */
+/* 주차 옵션 관리 — ⚙️ 설정과 항목 편집 창의 주차 칸이 이 목록 하나를 함께 씁니다.
+   「없음」은 늘 있는 기본값이라 목록에 넣지 않고, 나머지(도보·매장앞 포함)는 이름을 고치거나 지울 수 있습니다. */
 function parkOptsBoxHtml() {
-  return '<div class="optrows">' + ST.parks.map((k, i) => {
-    const fixed = ['도보', '매장앞'].indexOf(k) >= 0;
-    return '<div class="optrow"><input class="txt optin" id="pkOpt' + i + '" value="' + esc(k) + '"' + (fixed ? ' disabled' : '') + ' aria-label="주차 옵션 이름">' +
-      (fixed ? '<span class="fix">기본</span>'
-        : '<button class="btn ghost sm" data-act="opt:park-save" data-v="' + esc(k) + '" data-i="' + i + '">저장</button>' +
-          '<button class="x2" data-act="opt:park-del" data-v="' + esc(k) + '" title="지우기">✕</button>') + '</div>';
-  }).join('') + '</div>' +
-    '<div class="optadd"><input class="txt" id="pkNew" placeholder="주차 옵션 추가 (예: 공영주차장)" enterkeyhint="done"><button class="btn primary sm" data-act="opt:park-add">추가</button></div>';
+  const rows = ST.parks.map((k, i) => {
+    const base = PARK_BASE.indexOf(k) >= 0;
+    return '<div class="optrow"><span class="fix' + (base ? '' : ' new') + '">' + (base ? '기본' : '추가함') + '</span>' +
+      '<input class="txt optin" id="pkOpt' + i + '" value="' + esc(k) + '" aria-label="주차 옵션 이름 ' + esc(k) + '" enterkeyhint="done">' +
+      '<button class="btn ghost sm" data-act="opt:park-save" data-v="' + esc(k) + '" data-i="' + i + '">저장</button>' +
+      '<button class="x2" data-act="opt:park-del" data-v="' + esc(k) + '" data-i="' + i + '" title="' + esc(k) + ' 지우기" aria-label="' + esc(k) + ' 지우기">✕</button></div>';
+  }).join('');
+  return '<div class="optrows">' + (rows || '<p class="opthint">주차 옵션이 없습니다 — 아래에서 추가하세요. 「없음」은 늘 고를 수 있습니다.</p>') + '</div>' +
+    '<div class="optadd"><input class="txt" id="pkNew" placeholder="새 주차 옵션 (예: 공영주차장)" enterkeyhint="done"><button class="btn primary sm" data-act="opt:park-add">추가</button></div>';
 }
 function refreshParkOpts() {
   const box = $('#pkOptsBox');
   if (box) box.innerHTML = parkOptsBoxHtml();
   const chips = $('#iParkChips');
   if (chips) chips.innerHTML = parkChipHtml(($('#iPark') && $('#iPark').value) || '');
+}
+/* 주차 옵션 이름 바꾸기 — 옵션 목록과 그 옵션을 골라 둔 항목의 주차 이름을 함께 바꿉니다 */
+function parkOptRename(oldV, nv) {
+  const at = ST.parks.indexOf(oldV);
+  if (at < 0) { toast('이미 지워진 주차 옵션입니다'); return false; }
+  if (!nv) { toast('옵션 이름을 적어 주세요'); return false; }
+  if (nv === oldV) { toast('바뀐 이름이 없습니다'); return false; }
+  if (ST.parks.indexOf(nv) >= 0) { toast('이미 있는 주차 옵션입니다'); return false; }
+  ST.parks[at] = nv;
+  let n = 0;
+  ST.trips.forEach(t => (t.items || []).forEach(x => { if ((x.park || '') === oldV) { x.park = nv; n += 1; } }));
+  if (UI.itemModal && (UI.itemModal.park || '') === oldV) UI.itemModal.park = nv;
+  const pin = $('#iPark'); if (pin && pin.value === oldV) pin.value = nv;
+  touch('parkOptRename'); refreshParkOpts();
+  toast('주차 옵션 「' + oldV + '」 → 「' + nv + '」' + (n ? ' · 항목 ' + n + '곳도 함께 바꿨습니다' : ''));
+  return true;
+}
+/* 주차 옵션 지우기 — 그 옵션을 골라 둔 항목의 주차는 비웁니다(사라진 이름으로 지도 검색이 남지 않게).
+   실행 취소를 누르면 옵션과 그 항목들의 주차가 함께 되살아납니다. */
+function parkOptDelete(v) {
+  const at = ST.parks.indexOf(v);
+  if (at < 0) return;
+  const hits = [];
+  ST.trips.forEach(t => (t.items || []).forEach(x => { if ((x.park || '') === v) { hits.push(x); x.park = ''; } }));
+  const wasPicked = !!(UI.itemModal && (UI.itemModal.park || '') === v);
+  ST.parks.splice(at, 1);
+  if (wasPicked) {
+    UI.itemModal.park = '';
+    const pin = $('#iPark'); if (pin && pin.value === v) pin.value = '';
+  }
+  touch('parkOptDelete'); refreshParkOpts();
+  toast('주차 옵션 「' + v + '」을(를) 지웠습니다' + (hits.length ? ' · 항목 ' + hits.length + '곳의 주차를 비웠습니다' : ''), {
+    ms: 6000,
+    action: { label: '실행 취소', fn: () => {
+      ST.parks.splice(Math.min(at, ST.parks.length), 0, v);
+      hits.forEach(x => { x.park = v; });
+      if (wasPicked && UI.itemModal) { UI.itemModal.park = v; const pin = $('#iPark'); if (pin) pin.value = v; }
+      touch('parkOptUndo'); refreshParkOpts();
+    } },
+  });
 }
 function itemModal(t, item, pre) {
   const isNew = !item;
@@ -1570,6 +1619,7 @@ function itemModal(t, item, pre) {
   /* 이동방법 아이콘 5종 — 도보·차량·기차·버스·비행기 */
   const mvNow = moveByOf(it);
   const moveOpts = MOVEBY.map(m => '<button type="button" class="sg ic' + (m.v === mvNow ? ' on' : '') + '" data-act="pick:moveby" data-v="' + m.v + '" title="' + m.nm + '" aria-label="' + m.nm + '">' + m.ic + '</button>').join('');
+  UI.parkMgr = false; /* 창을 열 때마다 주차 옵션 정리 칸은 접힌 채로 */
   const parkOpts = parkChipHtml(it.park || '');
   openLayer('<div class="mask" data-mask><div class="modal" role="dialog" aria-modal="true">' +
     '<div class="mhead"><h3>' + (isNew ? '항목 추가' : '항목 수정') + '</h3><button class="iconbtn ghost" data-act="modal:close">✕</button></div>' +
@@ -1587,12 +1637,11 @@ function itemModal(t, item, pre) {
     '<p class="hint">고른 아이콘은 일정 탭 비고줄에서 <b>🚶 10분</b> 처럼 이동시간 앞에 붙습니다(고르지 않으면 🚗). 아이콘은 누르면 바로 바뀝니다.</p></div>' +
     '<div class="field"><label>주차</label><input class="txt" id="iPark" value="' + esc(it.park || '') + '" placeholder="주차장 이름 (예: 정선공영주차장)" autocomplete="off">' +
     '<div class="seg" id="iParkChips" style="margin-top:8px">' + parkOpts + '</div>' +
+    '<div class="optpanel" id="pkOptsBox" hidden>' + parkOptsBoxHtml() + '</div>' +
     '<div class="chipadd" id="parkAdd" hidden><input id="newPark" placeholder="새 주차 옵션 (예: 공영주차장)" enterkeyhint="done"><button type="button" class="btn sm" data-act="add:park-save">추가</button></div>' +
-    '<p class="hint">여기에 적은 <b>주차장 이름</b>으로 주차 탭의 <b>📍 지도</b>가 네이버 지도를 바로 열어 줍니다. 비우면 항목 이름으로 찾습니다.</p></div>' +
+    '<p class="hint"><b>✎ 수정·삭제</b>를 누르면 이 목록의 주차 옵션 이름을 고치거나 지울 수 있습니다. 여기에 적은 <b>주차장 이름</b>으로 주차 탭의 <b>📍 지도</b>가 네이버 지도를 바로 열어 줍니다. 비우면 항목 이름으로 찾습니다.</p></div>' +
     '<div class="field"><label>주차요금</label><div class="minput" style="justify-content:flex-start"><input class="txt" id="iParkFee" value="' + esc(it.parkFee == null ? '' : it.parkFee) + '" inputmode="decimal" placeholder="0" style="text-align:left;max-width:none" aria-label="주차요금"><button type="button" class="eq" data-act="money:eq2" data-f="iParkFee">=</button></div>' +
     '<p class="hint">원 단위로 적습니다. <b>=</b> 를 누르면 <code>=2000+3000</code> 처럼 더해서 넣을 수 있습니다.</p></div>' +
-    '<button type="button" class="optlink" data-act="park:opts">✎ 주차 옵션 수정·삭제</button>' +
-    '<div class="optpanel" id="pkOptsBox" hidden>' + parkOptsBoxHtml() + '</div>' +
     '<div class="field"><label>준비물</label><input class="txt" id="iPack" value="' + esc((it.pack || []).join(', ')) + '" placeholder="옷, 속옷, 양말" autocomplete="off">' +
     '<p class="hint">쉼표로 구분해 적으면 준비물 탭에서 하나씩 체크할 수 있습니다.</p></div>' +
     '<div class="two"><div class="field"><label>예산</label><div class="minput" style="justify-content:flex-start"><input class="txt" id="iBudget" value="' + esc(it.budget) + '" inputmode="decimal" placeholder="0" style="text-align:left;max-width:none"><button type="button" class="eq" data-act="money:eq2" data-f="iBudget">=</button></div></div>' +
@@ -1723,7 +1772,7 @@ function settingsModal() {
     '<div style="font-size:12.5px;font-weight:800;color:#475569;margin-bottom:4px">구분</div><div class="optlist">' +
     ST.kinds.map(k => '<span class="opt">' + esc(k) + (['이동', '식사', '일정'].indexOf(k) < 0 ? '<button class="x" data-act="opt:del" data-type="kind" data-v="' + esc(k) + '">✕</button>' : '') + '</span>').join('') + '</div>' +
     '<div style="font-size:12.5px;font-weight:800;color:#475569;margin:12px 0 4px">주차</div>' +
-    '<p class="hint" style="margin:0 0 6px">주차 빠른 선택 목록입니다. 이름을 직접 고치거나 지울 수 있습니다. (도보·매장앞은 기본)</p>' +
+    '<p class="hint" style="margin:0 0 6px">주차 빠른 선택 목록입니다. 이름을 고치거나 ✕로 지울 수 있습니다. (도보·매장앞은 처음 목록)</p>' +
     '<div id="pkOptsBox">' + parkOptsBoxHtml() + '</div></div>' +
     '<div class="set-sec"><h4>데이터</h4>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost sm" data-act="data:export">JSON 내보내기</button>' +
@@ -1969,12 +2018,15 @@ function act(name, el, e) {
       if (type === 'kind') ST.kinds = ST.kinds.filter(x => x !== v); else ST.parks = ST.parks.filter(x => x !== v);
       touch('optDel'); settingsModal(); break;
     }
-    case 'park:opts': {
+    case 'park:mgr': {
+      /* 주차 칩 옆 ✎ 수정·삭제 — 목록 바로 아래에서 이름을 고치고 지웁니다 */
       const box = $('#pkOptsBox');
       if (!box) break;
       box.hidden = !box.hidden;
+      UI.parkMgr = !box.hidden;
       el.classList.toggle('on', !box.hidden);
-      if (!box.hidden) box.scrollIntoView({ block: 'nearest' });
+      el.setAttribute('aria-expanded', box.hidden ? 'false' : 'true');
+      if (!box.hidden) { box.innerHTML = parkOptsBoxHtml(); box.scrollIntoView({ block: 'nearest' }); }
       break;
     }
     case 'opt:park-add': {
@@ -1982,30 +2034,19 @@ function act(name, el, e) {
       if (!v) { toast('옵션 이름을 적어 주세요'); break; }
       if (ST.parks.indexOf(v) >= 0) { toast('이미 있는 주차 옵션입니다'); break; }
       ST.parks.push(v); touch('parkOptAdd'); refreshParkOpts(); toast('주차 옵션을 추가했습니다 · 「' + v + '」');
+      const again = $('#pkNew'); if (again) again.focus();
       break;
     }
     case 'opt:park-save': {
-      const oldV = el.dataset.v, i = Number(el.dataset.i);
-      const inp = $('#pkOpt' + i); const nv = ((inp && inp.value) || '').trim();
-      if (!nv) { toast('옵션 이름을 적어 주세요'); break; }
-      if (nv === oldV) { toast('바뀐 이름이 없습니다'); break; }
-      if (ST.parks.indexOf(nv) >= 0) { toast('이미 있는 주차 옵션입니다'); break; }
-      const at = ST.parks.indexOf(oldV);
-      if (at >= 0) ST.parks[at] = nv; else if (ST.parks[i]) ST.parks[i] = nv;
-      /* 항목에 적힌 이름도 함께 바꿉니다 — 지도 검색어가 예전 이름으로 남지 않게 */
-      let n = 0;
-      ST.trips.forEach(tt => (tt.items || []).forEach(x => { if ((x.park || '') === oldV) { x.park = nv; n += 1; } }));
-      if (UI.itemModal && (UI.itemModal.park || '') === oldV) UI.itemModal.park = nv;
-      const pin2 = $('#iPark'); if (pin2 && pin2.value === oldV) pin2.value = nv;
-      touch('parkOptRename'); refreshParkOpts();
-      toast('주차 옵션 이름을 바꿨습니다' + (n ? ' · 항목 ' + n + '곳도 함께' : ''));
+      const i = Number(el.dataset.i);
+      const oldV = ST.parks[i] != null ? ST.parks[i] : el.dataset.v;
+      const inp = $('#pkOpt' + i);
+      parkOptRename(oldV, ((inp && inp.value) || '').trim());
       break;
     }
     case 'opt:park-del': {
-      const v = el.dataset.v, at2 = ST.parks.indexOf(v);
-      if (at2 < 0) break;
-      ST.parks.splice(at2, 1); touch('parkOptDel'); refreshParkOpts();
-      toast('주차 옵션 「' + v + '」을(를) 지웠습니다', { ms: 6000, action: { label: '실행 취소', fn: () => { ST.parks.splice(at2, 0, v); touch('parkOptUndo'); refreshParkOpts(); } } });
+      const i = Number(el.dataset.i);
+      parkOptDelete(ST.parks[i] != null ? ST.parks[i] : el.dataset.v);
       break;
     }
     case 'data:export': {
@@ -2146,8 +2187,7 @@ function act(name, el, e) {
       UI.itemModal.park = v; touch('addPark');
       $('#parkAdd').hidden = true; $('#newPark').value = '';
       const pin = $('#iPark'); if (pin) pin.value = v;
-      const box = document.querySelector('#iParkChips');
-      if (box) box.innerHTML = ['', ...ST.parks].map(p => '<button type="button" class="sg' + ((UI.itemModal.park || '') === p ? ' on' : '') + '" data-act="pick:park" data-v="' + esc(p) + '">' + (p || '없음') + '</button>').join('') + '<button type="button" class="sg add" data-act="add:park">＋ 새 주차</button>';
+      refreshParkOpts();
       break;
     }
     case 'money:eq': {
@@ -2263,6 +2303,12 @@ document.addEventListener('input', e => {
   if (el.dataset && el.dataset.memo != null) {
     const it = findItem(currentTrip(), el.dataset.memo);
     if (it) { it.memo = el.value; clearTimeout(el._t); el._t = setTimeout(() => touch('memo'), 500); }
+    return;
+  }
+  if (el.dataset && el.dataset.pack != null) {
+    /* 준비물 칸 — 콤마로 구분해 적은 대로 그 항목의 준비물을 바꿉니다(0.5초 모아서 저장) */
+    const it = findItem(currentTrip(), el.dataset.pack);
+    if (it) { it.pack = splitPack(el.value); clearTimeout(el._t); el._t = setTimeout(() => touch('packEdit'), 500); }
   }
 });
 /* ---------------- 표 칸 너비 — 머리글 경계를 끌어서 조절 ---------------- */
@@ -2414,6 +2460,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'newKind') { e.preventDefault(); act('add:kind-save', e.target); }
   if (e.key === 'Enter' && e.target.id === 'newPark') { e.preventDefault(); act('add:park-save', e.target); }
   if (e.key === 'Enter' && e.target.id === 'pkNew') { e.preventDefault(); act('opt:park-add', e.target); }
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.pack != null) { e.preventDefault(); e.target.blur(); }
   if (e.key === 'Enter' && e.target.id && /^pkOpt\d+$/.test(e.target.id)) {
     e.preventDefault();
     const i = e.target.id.replace('pkOpt', '');

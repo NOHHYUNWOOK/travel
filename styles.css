@@ -248,6 +248,13 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .cell-input::placeholder{ color:#b6c2d2; }
 /* 메모는 굵고 진하게 */
 .cell-input.cell-memo{ font-weight:700; color:#1e293b; }
+/* 준비물 칸 — 잠금을 풀면(🔓) 여기에 바로 적습니다 */
+.cell-input.packin{ min-width:120px; }
+.grid td.c-pack .cell-input.packin{ font-weight:600; background:#fbfdff; border-color:#e8eef7; }
+/* 모바일 준비물 행 — 항목 아래에 준비물 입력칸이 한 줄로 넓게 놓입니다 */
+.mrow.pk2{ grid-template-columns:60px minmax(0,1fr); }
+.mrow.pk2 .mv.pk{ grid-column:1 / -1; max-width:none; text-align:left; margin-top:1px; }
+.mrow.pk2 .mv.pk .cell-input{ background:#fbfdff; border-color:#e8eef7; }
 .roc.roc-memo{ font-weight:700; color:#1e293b; }
 
 /* packing chips */
@@ -529,13 +536,16 @@ details.help code{ background:#f1f5f9; padding:1px 5px; border-radius:5px; font-
 .optrow .optin{ flex:1 1 auto; min-width:0; padding:7px 10px; font-size:13px; }
 .optrow .optin:disabled{ background:#f7fafd; color:#64748b; }
 .optrow .fix{ flex:0 0 auto; font-size:11px; font-weight:800; color:#93a3b8; background:#f4f7fb; border:1px solid #e5ebf3; border-radius:7px; padding:4px 8px; }
-.optrow .x2{ flex:0 0 auto; width:28px; height:28px; border-radius:8px; display:grid; place-items:center; color:#b6c2d2; background:#f4f7fb; font-size:12px; }
-.optrow .x2:hover{ color:#b91c1c; background:#fef2f2; }
+.optrow .fix.new{ color:var(--accent-d); background:var(--accent-sk); border-color:#bfe4f8; }
+.opthint{ font-size:12px; color:#8a9aae; margin:0 0 4px; line-height:1.5; }
+.optrow .x2{ flex:0 0 auto; width:30px; height:30px; border-radius:8px; display:grid; place-items:center; color:#dc2626; background:#fef2f2; border:1px solid #fbd5d5; font-size:13px; font-weight:800; }
+.optrow .x2:hover{ color:#fff; background:#dc2626; border-color:#dc2626; }
 .optadd{ display:flex; gap:6px; margin-top:6px; }
 .optadd .txt{ flex:1 1 auto; min-width:0; padding:7px 10px; font-size:13px; }
-.optlink{ font-size:12px; font-weight:800; color:var(--accent-d); background:var(--accent-sk); border:1px solid #bfe4f8; border-radius:8px; padding:5px 9px; margin-top:8px; }
-.optlink.on{ background:#e0f2fe; }
-.optpanel{ margin-top:8px; padding:10px; border-radius:10px; background:#f8fbff; border:1px solid #e2eefa; }
+.optpanel{ margin-top:6px; padding:10px; border-radius:10px; background:#f8fbff; border:1px solid #e2eefa; }
+/* 주차 칩 줄의 「✎ 수정·삭제」 — 목록 바로 아래에 정리 칸을 펼칩니다 */
+.seg .sg.mgr{ color:#64748b; border-style:solid; border-color:#dfe7f1; background:#f6f9fd; font-size:12.5px; padding:8px 11px; }
+.seg .sg.mgr.on{ color:var(--accent-d); border-color:var(--accent); background:var(--accent-sk); }
 
 /* ---------- 반응형 다듬기 ---------- */
 @media(max-width:819px){
