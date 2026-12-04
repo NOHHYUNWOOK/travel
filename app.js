@@ -30,7 +30,7 @@ function moveByOf(it) {
 function moveById(it) { const v = moveByOf(it); return MOVEBY.find(m => m.v === v) || MOVEBY[1]; }
 function moveByIcon(it) { return moveById(it).ic; }
 function moveByLabel(it) { return moveById(it).nm; }
-const BUILD = '2026-12-04d';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+const BUILD = '2026-12-04e';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -681,9 +681,13 @@ function apiHeaders() {
 function syncUrl() { return String(SYNC.url || '').replace(/\/+$/, ''); }
 function paintSyncDot() {
   const d = $('#sdot');
-  if (!d) return;
-  d.className = 'sdot ' + (SYNC.url && SYNC.token ? (SYNC.state === 'err' ? 'err' : SYNC.state === 'busy' ? 'busy' : 'ok') : '');
-  d.title = SYNC.url && SYNC.token ? (SYNC.lastMsg || '저장소와 연결됨') : '이 기기에만 저장 중';
+  if (d) {
+    d.className = 'sdot ' + (SYNC.url && SYNC.token ? (SYNC.state === 'err' ? 'err' : SYNC.state === 'busy' ? 'busy' : 'ok') : '');
+    d.title = SYNC.url && SYNC.token ? (SYNC.lastMsg || '저장소와 연결됨') : '이 기기에만 저장 중';
+  }
+  /* 상단 🔄 버튼도 동기화 중이면 돌립니다 */
+  const b = document.querySelector('[data-act="sync:header"]');
+  if (b) b.classList.toggle('spin', SYNC.state === 'busy');
 }
 function syncStateText() {
   if (!SYNC.url) return '저장소 주소가 없어 이 기기에만 저장합니다.';
@@ -792,6 +796,76 @@ async function syncPush(reason) {
   }
 }
 
+/* ---------------- 🔄 수동·자동 동기화 ---------------- */
+/* 상단 헤더의 🔄 버튼 — 저장소에서 최신 자료를 받아오고, 이 기기 자료가 더 최신이면 올립니다 */
+function syncBtnHtml() {
+  return '<button class="iconbtn syncbtn" data-act="sync:header" aria-label="동기화" title="저장소와 지금 동기화">🔄</button>';
+}
+async function manualSync() {
+  if (!SYNC.url || !SYNC.token) {
+    toast('이 기기에만 저장 중입니다 — ⚙️ 설정에서 GitHub 토큰을 넣으면 폰·PC가 같은 자료를 봅니다', { ms: 4200 });
+    return;
+  }
+  if (SYNC.state === 'busy') return;
+  const btn = document.querySelector('[data-act="sync:header"]');
+  if (btn) btn.classList.add('spin');
+  try {
+    await syncPull(false);
+    if (SYNC.state === 'ok') {
+      const when = SYNC.lastSync ? new Date(SYNC.lastSync).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '';
+      toast('동기화했습니다 · ' + (SYNC.lastMsg || '저장소와 맞췄습니다') + (when ? ' (' + when + ')' : ''), { ms: 3000 });
+      if (ST.family && ST.family.key && familyBase()) familyPush('manual');
+    }
+  } finally {
+    if (btn) btn.classList.remove('spin');
+  }
+}
+/* 지금 자동으로 확인해도 되는 순간인지 — 편집 창·입력 중에는 건드리지 않습니다(수정 덮어쓰기 방지) */
+function autoSyncAllowed() {
+  if (document.hidden) return false;
+  if (document.body.classList.contains('has-modal')) return false;
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
+  if (SYNC.pushing || SYNC.needPush) return false;
+  return true;
+}
+let lastHiddenAt = 0;
+function autoSyncTick() {
+  if (familyMode()) { familyCheck(); return; }
+  if (shareMode()) return;
+  if (!SYNC.url || !SYNC.token) return;
+  if (!SYNC.auto) return;
+  if (SYNC.state === 'busy') return;
+  if (!autoSyncAllowed()) return;
+  syncPull(true);
+}
+/* 가족 화면 — 바뀐 시각만 먼저 보고, 새 내용이 있으면 그때만 다시 그립니다 */
+let famChecking = false;
+async function familyCheck() {
+  if (!familyMode() || !FAM.key || !familyBase()) return;
+  if (document.hidden || famChecking) return;
+  if (document.body.classList.contains('has-modal')) return;
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+  famChecking = true;
+  try {
+    const r = await fetch(familyBase() + '/family/' + encodeURIComponent(FAM.key), { cache: 'no-store' });
+    if (!r.ok) return;
+    let j = null; try { j = await r.json(); } catch (e) { j = null; }
+    if (!j || j.ok !== true) return;
+    if ((Number(j.updatedAt) || 0) > (FAM.updatedAt || 0)) await familyLoad(true, true);
+    else FAM.fetchedAt = Date.now();
+  } catch (e) { }
+  finally { famChecking = false; }
+}
+/* 화면으로 돌아올 때(카톡 보고 다시 열 때 등) — 10초 이상 비어 있었으면 바로 한 번 확인 */
+function onVisibilityChange() {
+  if (document.hidden) { lastHiddenAt = Date.now(); return; }
+  if (!lastHiddenAt) { autoSyncTick(); return; }
+  if (Date.now() - lastHiddenAt < 10000) return;
+  autoSyncTick();
+}
+
 /* ---------------- trip actions ---------------- */
 /* 새 여행의 기본 틀 — 날짜별 식사·일정을 미리 넣어 둡니다 (기존 여행은 건드리지 않음)
    당일치기: 오전 집출발·오전 일정 / 오후 점심·오후 일정·집으로
@@ -898,6 +972,7 @@ function renderTopbar() {
   if (!t) {
     $('#topbar').innerHTML =
       '<div class="appbar"><div class="brand">✈️ <b>여행</b></div><div class="spacer"></div>' + dot +
+      syncBtnHtml() +
       '<button class="iconbtn" data-act="family:open" aria-label="가족 공유" title="가족 공유">👨‍👩‍👧‍👦</button>' +
       '<button class="iconbtn" data-act="settings:open" aria-label="설정">⚙️</button></div>';
   } else {
@@ -906,6 +981,7 @@ function renderTopbar() {
       '<div class="appbar"><button class="back" data-act="trip:back" aria-label="뒤로">←</button>' +
       '<div class="t-head"><div class="ttl">' + esc(t.title) + '</div>' +
       '<div class="sub">' + dLabel(t.start) + ' ~ ' + dLabel(t.end) + ' · ' + (n === 0 ? '당일' : n + '박 ' + (n + 1) + '일') + '</div></div>' + dot +
+      syncBtnHtml() +
       '<button class="iconbtn" data-act="share:open" aria-label="가족 공유" title="가족 공유 링크">🔗</button>' +
       '<button class="iconbtn" data-act="trip:edit" aria-label="여행 수정">✏️</button></div>';
   }
@@ -1058,8 +1134,8 @@ function renderTripView() {
 function grid(t, variant) { return UI.mobile ? mobileSchedule(t, variant) : tableHtml(t, variant); }
 function tabContent(t) {
   switch (UI.tab) {
-    case 'memo': return toolbarText(t, shareMode() ? '메모 · 보기 전용' : (editMode() ? '메모 · 바로 입력해서 저장' : '메모 · 🔒 잠금 중')) + '<div class="tabbody">' + grid(t, 'memo') + '</div>';
-    case 'park': return toolbarText(t, shareMode() ? '주차 · 보기 전용' : (!editMode() ? '주차 · 🔒 잠금 중' : (UI.mobile ? '주차장 이름 · 요금을 바로 입력' : '주차장 이름을 적으면 📍 지도로 네이버 지도에서 바로 찾습니다'))) + '<div class="tabbody">' + grid(t, 'park') + '</div>';
+    case 'memo': return toolbarText(t, shareMode() ? '메모 · 보기 전용' : (editMode() ? '메모 · 바로 입력해서 저장' : '메모')) + '<div class="tabbody">' + grid(t, 'memo') + '</div>';
+    case 'park': return toolbarText(t, shareMode() ? '주차 · 보기 전용' : (!editMode() ? '주차' : (UI.mobile ? '주차장 이름 · 요금을 바로 입력' : '주차장 이름을 적으면 📍 지도로 네이버 지도에서 바로 찾습니다'))) + '<div class="tabbody">' + grid(t, 'park') + '</div>';
     case 'packing': return packingTab(t);
     case 'settle': return shareMode() ? '' : settleTab(t);
     case 'gallery': return galleryTab(t);
@@ -1193,7 +1269,7 @@ function tableHtml(t, variantIn) {
     .concat(hasActCol ? [{ key: 'act', label: '관리', cls: 'c-act' + (gripCol ? ' slim' : ' wid') }] : []);
   /* 칸 너비 손잡이는 편집 모드(🔓)에서만 — 잠금 상태에서는 실수로 너비가 바뀌지 않습니다 */
   const showGrip = pcTable() && editOn;
-  let h = '<div class="gridwrap"><table class="grid"><thead><tr>' +
+  let h = '<div class="gridwrap"><table class="grid' + (hasActCol ? ' hasact' : '') + '"><thead><tr>' +
     heads.map((c, i) => '<th class="' + c.cls + '" data-key="' + c.key + '"' + (c.span ? ' colspan="' + c.span + '"' : '') + colwStyle(variant, c.key) + '>' + c.label +
       (showGrip && i < heads.length - 1 ? '<span class="colgrip" data-grip="' + variant + '" title="끌어서 칸 너비 조절 · 두 번 누르면 처음 폭으로"></span>' : '') + '</th>').join('') +
     '</tr></thead><tbody>';
@@ -1270,13 +1346,13 @@ function tableHtml(t, variantIn) {
       '<td class="c-parkfee">' + (hasP ? '<span class="money">' + fmtWon(sumP) + '</span>' : '<span style="color:#a8b4c4">–</span>') + '</td>' +
       (hasActCol ? '<td class="c-act"></td>' : '') + '</tr></tfoot>';
   }
-  h += '</table></div>' + (readOnly ? '' : '<p class="hint" style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">' + tableHint(variant, editOn) + '</p>');
+  const hint = readOnly ? '' : tableHint(variant, editOn);
+  h += '</table></div>' + (hint ? '<p class="hint" style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">' + hint + '</p>' : '');
   return h;
 }
-/* 표 아래 안내 — 잠금 상태에서는 편집·칸 너비 조절이 왜 안 되는지 알려 줍니다 */
+/* 표 아래 안내 — 편집 모드에서 쓰는 방법만 짧게 (잠금 상태 안내 문구는 두지 않습니다) */
 function tableHint(variant, editOn) {
-  if (!editOn && variant === 'packing') return '🔒 잠금 상태 — <b>준비물 체크</b>는 지금도 됩니다. <b>추가·빼기</b>와 <b>일정별 준비물 수정</b>은 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 됩니다.';
-  if (!editOn) return '🔒 잠금 상태 — 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 ' + (variant === 'schedule' ? '<b>항목 수정·순서 변경</b>과 ' : variant === 'park' ? '<b>주차 정보 수정</b>과 ' : '') + '<b>칸 너비 조절</b>을 할 수 있습니다.';
+  if (!editOn) return '';
   if (variant === 'schedule') return '· 행을 누르면 편집 창이 열리고(삭제도 편집 창에서), 오른쪽 끝 <b>⠿</b> 를 끌면 순서가 바뀝니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
   if (variant === 'park') return '· 행을 누르면 주차 정보 편집 창이 열립니다 — 주차장 이름·주차요금은 칸에서 바로 고칠 수도 있습니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
   if (variant === 'packing') return '· 준비물을 눌러 체크하고, 행의 <b>✎ 편집</b>에서 그 항목의 준비물을 고칩니다.' + (pcTable() ? '<br>· 머리글 경계를 끌면 칸 너비가 바뀌고, 두 번 누르면 처음 폭으로 돌아갑니다.' : '');
@@ -1339,11 +1415,11 @@ function mobileSchedule(t, variant) {
     if (variant === 'schedule') {
       hint = on
         ? '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">· 항목을 누르면 편집 창이 열리고(삭제도 편집 창에서), 왼쪽 <b>⠿</b> 를 끌면 순서가 바뀝니다.</p>'
-        : '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">🔒 잠금 상태 — 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 항목을 고치거나 순서를 바꿀 수 있습니다.</p>';
+        : '';
     } else if (variant === 'packing') {
       hint = on
         ? '<p style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">· 준비물을 눌러 체크하고, <b>✎ 편집</b>에서 그 항목의 준비물을 고칩니다.</p>'
-        : '<p style="font-size:11px;color:#a8b4c4;margin:10px 4px 0">🔒 잠금 상태 — <b>준비물 체크</b>는 지금도 됩니다. <b>추가·빼기</b>는 위 자물쇠(<b>🔒</b>)를 풀면 됩니다.</p>';
+        : '';
     } else {
     }
   }
@@ -1376,7 +1452,7 @@ function mobileParkDays(t) {
   return html + '<div class="mpksum">주차요금 합계 <b>' + (has ? fmtWon(total) : '–') + '</b></div>' +
     (readOnly ? '' : editOn
       ? '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:8px 4px 0">· 항목을 누르면 주차 정보 편집 창이 열립니다. 주차장·요금은 칸에서 바로 입력하고, <b>📍 지도</b>로 네이버 지도에서 찾습니다.</p>'
-      : '<p class="hint" style="font-size:11px;color:#a8b4c4;margin:8px 4px 0">🔒 잠금 상태 — 화면 위 자물쇠(<b>🔒</b>)를 눌러 편집 모드로 바꾸면 주차 정보를 고칠 수 있습니다.</p>');
+      : '');
 }
 function refTable(t) { return UI.mobile ? mobileSchedule(t, 'ref') : tableHtml(t, 'ref'); }
 
@@ -1385,7 +1461,7 @@ function packingTab(t) {
   const t2 = t;
   const names = packNames(t2), chk = packChecks(t2), ro = shareMode();
   const on = editMode();     /* 체크는 잠금 상태에서도 / 추가·빼기는 자물쇠를 풀었을 때만 */
-  const bar = '<div class="toolbar"><div class="grow"><span class="lbl">' + (on ? '준비물 · 체크하면 형광펜으로 표시' : '준비물 · 체크 가능 · 추가는 잠금 해제 후') + '</span></div>' + (ro ? '' : lockBtn()) + '</div>';
+  const bar = '<div class="toolbar"><div class="grow"><span class="lbl">' + (on ? '준비물 · 체크하면 형광펜으로 표시' : '준비물') + '</span></div>' + (ro ? '' : lockBtn()) + '</div>';
   const done = names.filter(n => chk[n]).length;
   const pct = names.length ? Math.round(done / names.length * 100) : 0;
   const head = '<div class="card"><div class="packhead"><span class="big">🎒</span><div class="ttl">준비물 체크</div><div class="spacer"></div>' +
@@ -1398,7 +1474,7 @@ function packingTab(t) {
     (ro ? '<div class="packadd"><input id="packNew" placeholder="준비물 추가 (예: 선크림)" enterkeyhint="done"><button class="btn primary sm" data-act="share:packadd">추가</button></div>' +
       '<p class="hint" style="padding:2px 4px 12px;margin:0">체크·추가는 가족 모두에게 바로 저장됩니다. <b>삭제는 여행을 만든 분만</b> 할 수 있습니다.</p>'
       : (on ? '<div class="packadd"><input id="packNew" placeholder="준비물 추가 (예: 충전기)" enterkeyhint="done"><button class="btn primary sm" data-act="pack:add">추가</button></div>'
-        : '<p class="hint" style="padding:2px 4px 12px;margin:0">🔒 잠금 상태 — <b>체크</b>는 그대로 하실 수 있고, <b>준비물 추가·빼기</b>는 위 자물쇠를 풀면 됩니다.</p>')) + '</div>';
+        : '')) + '</div>';
   return bar + '<div class="tabbody">' + head +
     '<div style="display:flex;align-items:center;gap:8px;margin:16px 2px 8px"><h3 style="font-size:15px">일정별 준비물</h3>' +
     '<span style="font-size:12px;color:#93a3b8">항목마다 무엇을 챙길지 — 눌러서 체크</span></div>' +
@@ -1786,7 +1862,13 @@ function act(name, el, e) {
     case 'fam:year': UI.year = Number(el.dataset.y); renderYearbar(); renderFamilyHome(); break;
     case 'fam:trip': { UI.view = 'trip'; UI.tripId = el.dataset.id; UI.tab = 'schedule'; renderAll(); famRefreshIfStale(); break; }
     case 'fam:home': UI.view = 'home'; UI.tripId = null; renderAll(); break;
-    case 'fam:reload': familyLoad(false); break;
+    case 'fam:reload': {
+      const b = document.querySelector('[data-act="fam:reload"]');
+      if (b) b.classList.add('spin');
+      familyLoad(false).finally(() => { if (b) b.classList.remove('spin'); });
+      break;
+    }
+    case 'sync:header': manualSync(); break;
     case 'fam:retry': FAM.error = ''; familyLoad(false); break;
     case 'fam:install': installApp(); break;
     /* --- 🔗 가족 공유 링크 --- */
@@ -2449,7 +2531,7 @@ function familyError(msg) {
   familyShell('<div class="empty" style="margin-top:44px"><span class="big">👨‍👩‍👧‍👦</span><p>' + esc(msg) + '</p>' +
     '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn primary" data-act="fam:retry">다시 시도</button></div></div>');
 }
-async function familyLoad(silent) {
+async function familyLoad(silent, quiet) {
   if (!FAM.key) return;
   if (!silent) familySkeleton();
   try {
@@ -2468,9 +2550,9 @@ async function familyLoad(silent) {
     if (TABS.filter(([k]) => k !== 'settle').map(([k]) => k).indexOf(keep) < 0) UI.tab = 'schedule';
     renderAll();
     if (window.TravelGallery) window.TravelGallery.refresh();
-    if (silent) toast('최신 내용으로 새로 고쳤습니다');
+    if (silent && !quiet) toast('최신 내용으로 새로 고쳤습니다');
   } catch (e) {
-    if (silent) toast('새로 고치지 못했습니다: ' + e.message, { ms: 3600 });
+    if (silent && !quiet) toast('새로 고치지 못했습니다: ' + e.message, { ms: 3600 });
     else familyError('가족 여행을 불러오지 못했습니다: ' + e.message + ' — 잔시 뒤 다시 시도해 주세요.');
   }
 }
@@ -2490,6 +2572,11 @@ function onResize() {
 function boot() {
   UI.mobile = window.innerWidth < 820;
   window.addEventListener('resize', onResize);
+  /* 새로고침 없이도 다른 기기·가족 화면의 최신 내용이 들어오게 —
+     화면으로 돌아올 때 + 1분마다 조용히 확인합니다(편집 창·입력 중에는 건너뜀) */
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('focus', () => { if (!document.hidden) autoSyncTick(); });
+  setInterval(autoSyncTick, 60000);
   initInstall();
   const famLink = parseFamilyLink();
   loadLocal();

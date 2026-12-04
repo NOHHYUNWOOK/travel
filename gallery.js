@@ -195,7 +195,7 @@
         ? '<div class="notice blue"><div>👨‍👩‍👧‍👦 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
         : sh
           ? '<div class="notice blue"><div>🔗 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
-          : '<div class="notice blue"><div>☁ Cloudflare R2에 저장 — 폰·PC 어디서나 같은 사진. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>')
+        : '')
       : '<div class="notice"><div><b>R2 미설정</b> — 지금 올리는 사진은 <b>이 기기에만</b> 저장됩니다. ⚙ 설정에서 Worker 주소·토큰을 넣으면 폰·PC에서 함께 봅니다.</div></div>';
     const grid = photos.length ? '<div class="grid3">' + photos.map(p => {
       const vid = isVideo(p);
