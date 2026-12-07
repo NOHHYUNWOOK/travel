@@ -1,7 +1,7 @@
 'use strict';
 /* =========================================================================
    여행(Travel) — 노현욱 님의 여행 노트
-   · 연도별 여행 목록 → 여행 상세(📅 일정 · 🅿️ 주차 · 🎒 준비물 · 📷 갤러리 · 🔒 정산)
+   · 연도별 여행 목록 → 여행 상세(📅 일정 · 🅿️ 주차 · 🎒 준비물 · 📷 갤러리 · 💰 정산)
    · 메모는 따로 탭을 두지 않고 📅 일정 탭 항목 아래에 함께 보입니다.
    · 자료: 이 브라우저(localStorage) + GitHub 비공개 저장소(NOHHYUNWOOK/travel-data) 동기화
    · 사진: Cloudflare R2 Worker(worker/travel-r2-worker.js) — 미설정 시 이 기기(IndexedDB)에만
@@ -36,7 +36,7 @@ function moveByOf(it) {
 function moveById(it) { const v = moveByOf(it); return v ? (MOVEBY.find(m => m.v === v) || null) : null; }
 function moveByIcon(it) { const m = moveById(it); return m ? m.ic : ''; }
 function moveByLabel(it) { const m = moveById(it); return m ? m.nm : ''; }
-const BUILD = '2026-12-07a';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+const BUILD = '2026-12-07b';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -98,27 +98,37 @@ const DATA_FILE = 'trips.json';
 
 const ST = { v: 1, years: [], trips: [], kinds: ['이동', '식사', '일정'], parks: ['도보', '매장앞'], updatedAt: 0, r2: null, shares: {}, family: null };
 const UI = { view: 'home', year: null, tripId: null, tab: 'schedule', settled: false, mobile: false, itemModal: null };
-/* 🔒 탭별 편집 잠금 — 탭마다 자물쇠를 따로 엽니다(기본은 잠금).
-   잠금을 푼 탭에서만 그 탭의 수정(편집·추가·삭제·드래그 순서·칸 너비·인라인 입력)이 됩니다.
-   🔒 정산은 비밀번호로 잠겨 있어 따로 자물쇠를 두지 않고, 📷 갤러리는 사진 화면 그대로 둡니다. */
-const LOCKS = { schedule: false, memo: false, park: false, packing: false };
-const TABNAME = { schedule: '일정', memo: '메모', park: '주차', packing: '준비물' };
+/* 🔒 편집 잠금 — 상단 탭 줄 맨 오른쪽(💰 정산 옆)의 자물쇠 하나로 모든 탭의 편집 모드를 함께 켜고 끕니다(기본은 잠금).
+   잠금을 푼 동안에만 일정·주차·준비물의 수정(편집·추가·삭제·끌어서 순서·칸 너비·인라인 입력)이 됩니다.
+   💰 정산은 지문(WebAuthn)·비밀번호로 여는 보안 잠금이 따로 있어, 그것을 풀고 편집까지 풀어야 고칠 수 있습니다.
+   📷 갤러리는 사진 화면 그대로입니다. */
+const LOCK = { on: false };
+const TABNAME = { schedule: '일정', memo: '메모', park: '주차', packing: '준비물', settle: '정산' };
 function lockOpen(tab) {
   if (shareMode()) return false;
   const k = tab || UI.tab;
-  if (k === 'settle') return !!UI.settled;   /* 정산은 비밀번호로 열었을 때만 */
-  if (k === 'gallery') return true;          /* 갤러리는 사진 화면 그대로 */
-  return !!LOCKS[k];
+  if (k === 'settle') return !!UI.settled && LOCK.on;   /* 정산은 지문·비밀번호로 열고, 편집 자물쇠까지 풀어야 고칩니다 */
+  if (k === 'gallery') return true;                     /* 갤러리는 사진 화면 그대로 */
+  return LOCK.on;
 }
 function editMode() { return lockOpen(UI.tab); }                 /* 지금 보고 있는 탭이 편집 모드인지 */
-function tabLocked(tab) { const k = tab || UI.tab; return (k in LOCKS) ? !lockOpen(k) : false; }
-function resetLocks() { Object.keys(LOCKS).forEach(k => LOCKS[k] = false); }
-function lockToast(tab) { toast('🔒 ' + (TABNAME[tab || UI.tab] || '') + ' 잠금 상태입니다 — 위 자물쇠(🔒)를 눌러 편집 모드로 바꿔 주세요', { ms: 3600 }); }
-/* 툴바에 놓는 탭 자물쇠 버튼 — 글자 없이 자물쇠 아이콘만(잠금 🔒 / 열림 🔓) */
-function lockBtn() {
-  const on = editMode();
-  const name = TABNAME[UI.tab] || '';
-  return '<button class="lockbtn' + (on ? ' on' : '') + '" data-act="tab:lock" aria-label="' + (on ? name + ' 잠그기' : name + ' 편집 잠금 풀기') + '" title="' + (on ? '편집 중 — 누르면 잠깁니다' : '잠금 — 누르면 이 탭을 편집할 수 있습니다') + '">' + (on ? '🔓' : '🔒') + '</button>';
+function tabLocked(tab) {
+  const k = tab || UI.tab;
+  if (k === 'gallery') return false;
+  return !lockOpen(k);
+}
+function resetLocks() { LOCK.on = false; }
+function lockToast(tab) {
+  const k = tab || UI.tab;
+  if (k === 'settle') { toast('🔒 정산은 지문·비밀번호로 열고, 상단 자물쇠(🔒)로 편집까지 풀어야 고칠 수 있습니다', { ms: 3600 }); return; }
+  toast('🔒 편집 잠금 상태입니다 — 탭 줄 오른쪽 자물쇠(🔒)를 눌러 ' + (TABNAME[k] || '') + ' 탭을 고칠 수 있습니다', { ms: 3600 });
+}
+/* 상단 탭 줄 오른쪽에 함께 붙는 통합 자물쇠 — 이 하나로 모든 탭의 편집 모드를 켜고 끕니다 */
+function tabLockBtn() {
+  const on = LOCK.on;
+  return '<button class="lockbtn tablock' + (on ? ' on' : '') + '" data-act="tab:lock" aria-label="' +
+    (on ? '모든 탭 편집 잠그기' : '모든 탭 편집 잠금 풀기') + '" title="' +
+    (on ? '편집 중 — 누르면 모든 탭을 잠급니다' : '잠금 — 누르면 모든 탭을 편집할 수 있습니다') + '">' + (on ? '🔓' : '🔒') + '</button>';
 }
 const SYNC = { url: DATA_URL_DEFAULT, token: '', auto: true, lastSync: 0, lastMsg: '', sha: null, state: '', pushing: false, needPush: false };
 const GAL = { url: '', token: '' };
@@ -1453,8 +1463,8 @@ function installApp() {
 }
 
 /* ---------------- trip view ---------------- */
-/* 📝 메모 탭은 없앴습니다 — 메모는 📅 일정 탭에 항목 아래로 함께 보입니다. 🔒 정산은 맨 오른쪽 끝. */
-const TABS = [['schedule', '📅 일정'], ['park', '🅿️ 주차'], ['packing', '🎒 준비물'], ['gallery', '📷 갤러리'], ['settle', '🔒 정산']];
+/* 📝 메모 탭은 없앴습니다 — 메모는 📅 일정 탭에 항목 아래로 함께 보입니다. 💰 정산은 맨 오른쪽 끝. */
+const TABS = [['schedule', '📅 일정'], ['park', '🅿️ 주차'], ['packing', '🎒 준비물'], ['gallery', '📷 갤러리'], ['settle', '💰 정산']];
 function shareBar() {
   if (familyMode()) {
     const when = FAM.updatedAt ? ' · ' + new Date(FAM.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 갱신' : '';
@@ -1463,11 +1473,21 @@ function shareBar() {
   const when = SHARE.updatedAt ? ' · ' + new Date(SHARE.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 갱신' : '';
   return '<div class="sharebar"><span class="ic">🔗</span><div>가족 공유 모드<b> · 일정 보기 · 사진 올리기</b><span class="sub">보기 전용 (수정·삭제·정산 없음)' + esc(when) + '</span></div></div>';
 }
+/* 상단 고정 탭 줄 — #view 밖(#tabbar)에 그려서 스크롤해도 화면 맨 위에 붙습니다.
+   맨 오른쪽 자물쇠 하나가 모든 탭의 편집 모드를 함께 켜고 끕니다(가족 화면에는 없음). */
+function tabsHtml() {
+  const tabs = TABS.filter(([k]) => !(shareMode() && k === 'settle')).map(([k, label]) => '<button class="tab' + (UI.tab === k ? ' on' : '') + '" data-act="tab:set" data-tab="' + k + '">' + label + '</button>').join('');
+  return '<nav class="tabs" aria-label="여행 탭"><div class="tablist">' + tabs + '</div>' + (shareMode() ? '' : tabLockBtn()) + '</nav>';
+}
+function renderTabbar() {
+  const el = $('#tabbar'); if (!el) return;
+  el.innerHTML = (UI.view === 'trip' && currentTrip()) ? tabsHtml() : '';
+}
 function renderTripView() {
   const t = currentTrip();
   if (!t) { if (!shareMode()) { UI.view = 'home'; renderAll(); } return; }
-  const tabs = TABS.filter(([k]) => !(shareMode() && k === 'settle')).map(([k, label]) => '<button class="tab' + (UI.tab === k ? ' on' : '') + '" data-act="tab:set" data-tab="' + k + '">' + label + '</button>').join('');
-  $('#view').innerHTML = (shareMode() ? shareBar() : '') + '<nav class="tabs">' + tabs + '</nav>' + tabContent(t);
+  renderTabbar();
+  $('#view').innerHTML = (shareMode() ? shareBar() : '') + tabContent(t);
   if (shareMode() && UI.tab === 'packing') paintPackStatus();
 }
 
@@ -1480,13 +1500,12 @@ function tabContent(t) {
     case 'settle': return shareMode() ? '' : settleTab(t);
     case 'gallery': return galleryTab(t);
     default: return '<div class="toolbar"><div class="grow"><span class="lbl">' + (t.items.length ? '항목 ' + t.items.length + '개' : '아직 항목이 없습니다') + '</span></div>' +
-      (shareMode() ? '<span class="tagro">🔒 보기 전용</span>' : lockBtn() + (editMode() ? '<button class="btn primary sm" data-act="item:new">＋ 일정 추가</button>' : '')) + '</div><div class="tabbody">' + grid(t, 'schedule') + '</div>';
+      (shareMode() ? '<span class="tagro">🔒 보기 전용</span>' : (editMode() ? '<button class="btn primary sm" data-act="item:new">＋ 일정 추가</button>' : '')) + '</div><div class="tabbody">' + grid(t, 'schedule') + '</div>';
   }
 }
-/* 주차 탭 같은 안내 줄 — 항목 추가는 일정 탭에서만 하므로 자물쇠만 놓습니다 */
+/* 주차 탭 같은 안내 줄 — 편집은 상단 통합 자물쇠 하나로만 켭니다 */
 function toolbarText(t, msg) {
-  return '<div class="toolbar"><div class="grow"><span class="lbl" style="font-weight:500">' + esc(msg) + '</span></div>' +
-    (shareMode() ? '' : lockBtn()) + '</div>';
+  return '<div class="toolbar"><div class="grow"><span class="lbl" style="font-weight:500">' + esc(msg) + '</span></div></div>';
 }
 
 /* ---------------- table ---------------- */
@@ -1593,6 +1612,10 @@ function moneyInput(it, f, ph) {
     '<button class="eq" data-act="money:eq" data-id="' + it.id + '" data-f="' + f + '" title="=금액+ 수식">=</button></div>' +
     (isF && v != null ? '<div class="fexpr">' + fmtWon(v) + '</div>' : '');
 }
+function moneyText(it, f) {
+  const v = moneyVal(it[f]);
+  return '<span class="money' + (v == null ? ' na' : '') + '">' + (v == null ? '–' : fmtWon(v)) + '</span>';
+}
 function diffOf(it) {
   const b = moneyVal(it.budget), s = moneyVal(it.spend);
   if (b == null && s == null) return null;
@@ -1649,7 +1672,7 @@ function tableHtml(t, variantIn) {
       const preview = (variant === 'schedule') && it.memo
         ? '<span class="tsub">' + esc(it.memo) + '</span>' : '';
       const expTag = (variant === 'settle' && isExp(it)) ? '<span class="exptag">💳 결제</span>' : '';
-      h += '<td class="c-kind">' + (variant === 'settle' ? kindSelect(it) : badge(it.kind)) + '</td>' +
+      h += '<td class="c-kind">' + (variant === 'settle' && editOn ? kindSelect(it) : badge(it.kind)) + '</td>' +
         '<td class="tcell">' + expTag + esc(it.title) + preview + '</td>';
       if (variant === 'memo') h += '<td>' + ((readOnly || !editOn)
         ? (it.memo ? '<span class="roc roc-memo">' + esc(it.memo) + '</span>' : '<span style="color:#c6d3e2">—</span>')
@@ -1673,8 +1696,8 @@ function tableHtml(t, variantIn) {
         if (b != null) { sumB += b; hasMoney = true; }
         if (s != null) { sumS += s; hasMoney = true; }
         /* 결제건 행은 예산 없이 집행만 있는 줄 — 예산·차액 칸은 비워 둡니다 */
-        h += '<td class="c-money">' + (isExp(it) ? '<span class="money na">–</span>' : moneyInput(it, 'budget', '–')) + '</td>' +
-          '<td class="c-money">' + moneyInput(it, 'spend', '–') + '</td>' +
+        h += '<td class="c-money">' + (isExp(it) ? '<span class="money na">–</span>' : (editOn ? moneyInput(it, 'budget', '–') : moneyText(it, 'budget'))) + '</td>' +
+          '<td class="c-money">' + (editOn ? moneyInput(it, 'spend', '–') : moneyText(it, 'spend')) + '</td>' +
           '<td class="c-money">' + (isExp(it) ? '<span class="money na">–</span>' : diffSpan(d)) + '</td>';
       }
       if (hasActCol) {
@@ -1758,7 +1781,7 @@ function mobileDays(t, variantIn) {
           mv = isExp(it) ? '<span class="money na">–</span>' : diffSpan(diffOf(it));
         } else mv = readOnly ? '' : '<span style="color:#c6d3e2;font-size:16px">›</span>';
         h += '<div class="mrow' + (isExp(it) ? ' exp' : '') + '"' + (readOnly ? '' : ' data-act="item:edit" data-id="' + it.id + '"') + '>' +
-          (variant === 'settle' && !readOnly ? kindSelect(it, 'mini') : badge(it.kind)) +
+          (variant === 'settle' && !readOnly && editOn ? kindSelect(it, 'mini') : badge(it.kind)) +
           '<div class="mt">' + (isExp(it) ? '<span class="exptag">💳 결제</span>' : '') + esc(it.title) + sub + '</div>' +
           '<div class="mv' + (variant === 'memo' ? ' memo' : '') + '">' + mv + '</div></div>';
       });
@@ -1820,7 +1843,7 @@ function packingTab(t) {
   const t2 = t;
   const names = packNames(t2), chk = packChecks(t2), ro = shareMode();
   const on = editMode();     /* 체크는 잠금 상태에서도 / 추가·빼기는 자물쇠를 풀었을 때만 */
-  const bar = '<div class="toolbar"><div class="grow"><span class="lbl">' + (on ? '준비물 · 체크하면 형광펜으로 표시' : '준비물') + '</span></div>' + (ro ? '' : lockBtn()) + '</div>';
+  const bar = '<div class="toolbar"><div class="grow"><span class="lbl">' + (on ? '준비물 · 체크하면 형광펜으로 표시' : '준비물') + '</span></div></div>';
   const done = names.filter(n => chk[n]).length;
   const pct = names.length ? Math.round(done / names.length * 100) : 0;
   const head = '<div class="card"><div class="packhead"><span class="big">🎒</span><div class="ttl">준비물 체크</div><div class="spacer"></div>' +
@@ -1977,11 +2000,11 @@ function settleTab(t) {
   const diff = any ? sumS - sumB : null;
   const head = '<div class="toolbar settletop"><div class="grow"><span class="lbl">예산 <b style="color:#334155">' + fmtWon(any ? sumB : null) + '</b> · 집행 <b style="color:#334155">' + fmtWon(any ? sumS : null) + '</b></span></div>' +
     '<span class="difftot">' + (diff == null ? '' : diffSpan(diff)) + '</span>' +
-    '<button class="btn sm" data-act="ledger:open" title="가계부(Finance)의 여행 기간 결제에서 골라 넣기">💳 가계부 가져오기</button>' +
-    '<button class="btn primary sm" data-act="exp:new">＋ 결제 추가</button>' +
+    (editMode() ? '<button class="btn sm" data-act="ledger:open" title="가계부(Finance)의 여행 기간 결제에서 골라 넣기">💳 가계부 가져오기</button>' +
+      '<button class="btn primary sm" data-act="exp:new">＋ 결제 추가</button>' : '') +
     '<button class="btn ghost sm" data-act="settle:lock">🔒 잠그기</button></div>';
   return head + '<div class="tabbody">' + grid(t, 'settle') + settleStats(t) +
-    '<p style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">· 행을 누르면 편집 창 — <b>결제건</b>은 날짜·구분·가맹점·금액을 고치거나 지우고, <b>일정 항목</b>은 <b>집행 비우기</b>로 일정은 두고 실행 금액만 지웁니다. 구분 칸의 <b>식사▾</b>로 표에서 바로 바꿔도 통계가 따라갑니다.<br>· 예산·집행 칸의 <b>=</b>는 <code>=12000+3500</code> 처럼 더해서 넣습니다. 표의 차액은 <b>집행 − 예산</b>(남으면 파랑·초과는 빨강), 통계 아래 <b>차액</b> 줄은 <b>예산 − 실행</b>을 남음(초록)/초과(빨강)로 적습니다. 여행 기간 결제는 매일 밤 가계부에서 결제건별 한 줄씩 자동으로 들어옵니다.</p></div>';
+    (editMode() ? '<p style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">· 행을 누르면 편집 창 — <b>결제건</b>은 날짜·구분·가맹점·금액을 고치거나 지우고, <b>일정 항목</b>은 <b>집행 비우기</b>로 일정은 두고 실행 금액만 지웁니다. 구분 칸의 <b>식사▾</b>로 표에서 바로 바꿔도 통계가 따라갑니다.<br>· 예산·집행 칸의 <b>=</b>는 <code>=12000+3500</code> 처럼 더해서 넣습니다. 표의 차액은 <b>집행 − 예산</b>(남으면 파랑·초과는 빨강), 통계 아래 <b>차액</b> 줄은 <b>예산 − 실행</b>을 남음(초록)/초과(빨강)로 적습니다. 여행 기간 결제는 매일 밤 가계부에서 결제건별 한 줄씩 자동으로 들어옵니다.</p>' : '') + '</div>';
 }
 
 /* ---------------- gallery tab (구현: gallery.js) ---------------- */
@@ -1994,6 +2017,7 @@ function galleryTab(t) {
 function renderAll() {
   renderTopbar();
   renderYearbar();
+  renderTabbar();
   if (UI.view === 'trip' && currentTrip()) renderTripView();
   else if (familyMode()) { UI.view = 'home'; renderFamilyHome(); }
   else if (!shareMode()) { UI.view = 'home'; renderHome(); }
@@ -2470,7 +2494,7 @@ function shareModal(t) {
   UI.itemModal = null;
   const s = (ST.shares || {})[t.id] || null;
   const r2ok = !!String(GAL.url || '').trim();
-  const lead = '가족에게는 <b>일정(메모 포함)·주차·준비물·갤러리</b>만 보입니다. <b>🔒 정산(예산·집행)</b>은 공유되지 않고, 고치거나 지우는 버튼도 없습니다. 가족이 올린 사진은 같은 여행 폴더에 쌓여 내 앱에도 바로 보입니다.';
+  const lead = '가족에게는 <b>일정(메모 포함)·주차·준비물·갤러리</b>만 보입니다. <b>💰 정산(예산·집행)</b>은 공유되지 않고, 고치거나 지우는 버튼도 없습니다. 가족이 올린 사진은 같은 여행 폴더에 쌓여 내 앱에도 바로 보입니다.';
   let body;
   if (!r2ok) {
     body = '<div class="notice"><div><b>갤러리(R2)부터 연결해 주세요.</b> 공유 링크와 가족이 올린 사진은 Cloudflare R2에 저장됩니다. ⚙️ 설정에서 Worker 주소·업로드 토큰을 넣으면 여기서 링크를 만들 수 있습니다.</div></div>' +
@@ -2507,7 +2531,7 @@ function familyModal() {
   UI.itemModal = null;
   const f = ST.family && ST.family.key ? ST.family : null;
   const r2ok = !!String(GAL.url || '').trim();
-  const lead = '링크 <b>하나</b>로 <b>지난 여행부터 앞으로 추가할 여행까지 전부</b> 가족에게 보입니다. 가족은 <b>일정(메모 포함)·주차·준비물·갤러리</b>를 보고, <b>준비물 체크·추가</b>와 <b>사진 올리기</b>를 함께 할 수 있습니다. <b>🔒 정산(예산·집행)</b>은 보이지 않고, 여행을 고치거나 지우는 버튼도 없습니다.';
+  const lead = '링크 <b>하나</b>로 <b>지난 여행부터 앞으로 추가할 여행까지 전부</b> 가족에게 보입니다. 가족은 <b>일정(메모 포함)·주차·준비물·갤러리</b>를 보고, <b>준비물 체크·추가</b>와 <b>사진 올리기</b>를 함께 할 수 있습니다. <b>💰 정산(예산·집행)</b>은 보이지 않고, 여행을 고치거나 지우는 버튼도 없습니다.';
   let body;
   if (!r2ok) {
     body = '<div class="notice"><div><b>갤러리(R2)부터 연결해 주세요.</b> 가족 공유 링크와 가족이 올린 사진은 Cloudflare R2에 저장됩니다. ⚙️ 설정에서 Worker 주소·업로드 토큰을 넣으면 여기서 켤 수 있습니다.</div></div>' +
@@ -2786,23 +2810,31 @@ function act(name, el, e) {
     case 'trip:back': resetLocks(); UI.view = 'home'; UI.tripId = null; renderAll(); break;
     /* --- tabs --- */
     case 'tab:set': {
+      const changed = UI.tab !== el.dataset.tab;
       UI.tab = el.dataset.tab;
       if (UI.tab === 'settle') bioAutoOnce = false;   /* 정산 탭에 들어올 때마다 지문 자동 시도 1회 */
       renderTripView();
+      /* 탭을 바꾸면 그 탭의 첫 부분부터 보이게 — 상단 자물쇠는 화면 맨 위에 그대로 떠 있습니다 */
+      if (changed) { try { window.scrollTo(0, 0); } catch (e) { } }
       if (UI.tab === 'packing' && !shareMode()) {
         const op = currentTrip();
         if (op) syncSharePack(op).then(ch => { if (ch) { rerenderTrip(); } });
       }
       break;
     }
-    /* --- 🔒 탭별 편집 잠금 --- */
+    /* --- 🔒 상단 통합 편집 자물쇠 — 모든 탭의 편집 모드를 함께 켜고 끕니다 --- */
     case 'tab:lock': {
       if (shareMode()) { toast('가족 공유 화면에서는 편집할 수 없습니다'); break; }
-      const k = UI.tab;
-      if (!(k in LOCKS)) break;
-      LOCKS[k] = !LOCKS[k];
+      LOCK.on = !LOCK.on;
       renderTripView();
-      toast(LOCKS[k] ? '🔓 ' + TABNAME[k] + ' 편집 모드 — 이 탭을 고칠 수 있습니다' : '🔒 ' + TABNAME[k] + '을(를) 잠갔습니다', { ms: LOCKS[k] ? 3200 : 2400 });
+      if (LOCK.on && UI.tab === 'settle' && !UI.settled) {
+        /* 정산은 보안 잠금이 따로 — 편집을 켜려 할 때 지문·비밀번호로 먼저 엽니다 */
+        toast('🔓 편집 모드 — 정산은 지문·비밀번호로 열어야 고칠 수 있습니다', { ms: 3200 });
+        if (BIO.credId) bioUnlock(false);
+        break;
+      }
+      if (UI.tab === 'settle' && !UI.settled) { toast('🔒 편집 잠금 — 정산 화면 자체는 그대로입니다', { ms: 2400 }); break; }
+      toast(LOCK.on ? '🔓 편집 모드 — 일정·주차·준비물·정산을 함께 고칠 수 있습니다' : '🔒 편집 잠금 — 모든 탭이 보기 상태입니다', { ms: LOCK.on ? 3200 : 2400 });
       break;
     }
     /* --- items --- */
@@ -2816,9 +2848,9 @@ function act(name, el, e) {
       break;
     }
     /* --- 정산 탭: 결제건 추가·저장·삭제 / 일정 항목의 실행 금액만 비우기 --- */
-    case 'exp:new': { expenseModal(t, null, { date: expDefaultDate(t), slot: slotNow() }); break; }
+    case 'exp:new': { if (tabLocked('settle')) { lockToast('settle'); break; } expenseModal(t, null, { date: expDefaultDate(t), slot: slotNow() }); break; }
     /* --- 💳 가계부(Finance)에서 여행 기간 결제 가져오기 --- */
-    case 'ledger:open': { ledgerModal(t); break; }
+    case 'ledger:open': { if (tabLocked('settle')) { lockToast('settle'); break; } ledgerModal(t); break; }
     case 'ledger:add': { ledgerAdd(); break; }
     case 'exp:save': saveExpenseModal(); break;
     case 'exp:del': {
@@ -3228,6 +3260,7 @@ function initShare() {
 function shareShell(inner) {
   $('#topbar').innerHTML = '<div class="appbar"><div class="brand">🔗 <b>가족 공유</b></div></div>';
   const yb = $('#yearbar'); yb.innerHTML = ''; yb.style.display = 'none';
+  const tb = $('#tabbar'); if (tb) tb.innerHTML = '';
   $('#view').innerHTML = inner;
 }
 function shareSkeleton() {
@@ -3309,6 +3342,7 @@ function familyShell(inner) {
   $('#topbar').innerHTML = '<div class="appbar fam"><div class="brand">👨‍👩‍👧‍👦 <b>가족 여행</b></div><div class="spacer"></div>' + installBtnHtml() + '</div>';
   paintInstallBtn();
   const yb = $('#yearbar'); yb.innerHTML = ''; yb.style.display = 'none';
+  const tb = $('#tabbar'); if (tb) tb.innerHTML = '';
   $('#view').innerHTML = inner;
 }
 function familySkeleton() {

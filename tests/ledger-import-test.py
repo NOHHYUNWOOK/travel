@@ -158,6 +158,9 @@ def open_settle(page):
     page.wait_for_selector('[data-act="trip:open"]')
     page.click('[data-act="trip:open"]')
     page.click('[data-tab="settle"]')
+    page.wait_for_selector('[data-act="settle:lock"]')
+    # 상단 통합 자물쇠 — 정산도 편집 모드로 (보안 잠금은 세션에서 이미 풀린 상태)
+    page.click('.tabs .lockbtn')
     page.wait_for_selector('[data-act="ledger:open"]')
 
 

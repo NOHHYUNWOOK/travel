@@ -65,7 +65,8 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 /* ---------- year bar ---------- */
 .yearbar{
   display:flex; gap:8px; overflow-x:auto; padding:12px 14px 10px; scrollbar-width:none;
-  border-bottom:1px solid var(--line); background:#fbfdff; position:sticky; top:56px; z-index:20;
+  border-bottom:1px solid var(--line); background:#fbfdff; position:sticky; top:0; z-index:20;
+  padding-top:calc(12px + env(safe-area-inset-top, 0px));
 }
 .yearbar::-webkit-scrollbar{ display:none; }
 .ychip{
@@ -125,11 +126,21 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 .empty p{ margin:4px 0 14px; font-size:14px; }
 
 /* ---------- tabs ---------- */
-.tabs{
-  display:flex; gap:2px; padding:0 8px; background:#fff; border-bottom:1px solid var(--line);
-  position:sticky; top:56px; z-index:22; overflow-x:auto; scrollbar-width:none;
+/* 여행 화면의 탭 줄 — 화면 밖(#tabbar)에서 스크롤하면 화면 맨 위(top:0)에 딱 붙습니다.
+   맨 오른쪽 자물쇠(🔒/🔓) 하나가 모든 탭의 편집 모드를 함께 켜고 끕니다. */
+#tabbar{
+  position:sticky; top:0; z-index:24; background:#fff; border-bottom:1px solid var(--line);
+  padding-top:env(safe-area-inset-top, 0px);
 }
-.tabs::-webkit-scrollbar{ display:none; }
+#tabbar:empty{ display:none; }
+.tabs{
+  display:flex; align-items:stretch; gap:4px; padding:0 8px; max-width:1180px; margin:0 auto;
+}
+.tablist{
+  display:flex; gap:2px; flex:1 1 auto; min-width:0;
+  overflow-x:auto; overflow-y:hidden; scrollbar-width:none;
+}
+.tablist::-webkit-scrollbar{ display:none; }
 .tab{
   flex:0 0 auto; padding:11px 16px 9px; font-size:13.5px; font-weight:700; color:var(--muted);
   border-bottom:2.5px solid transparent; display:flex; align-items:center; justify-content:center; gap:4px;
@@ -137,6 +148,15 @@ main.wrap{ width:100%; max-width:1180px; margin:0 auto; padding:14px 14px 40px; 
 }
 .tab.on{ color:var(--accent-d); border-bottom-color:var(--accent); }
 .tab .lk{ font-size:11px; }
+/* 탭 줄 오른쪽에 함께 붙는 통합 편집 자물쇠 */
+.tabs .lockbtn{
+  flex:0 0 auto; align-self:center; display:inline-flex; align-items:center; justify-content:center;
+  width:34px; height:34px; margin-left:2px; padding:0; border-radius:10px;
+  font-size:16px; line-height:1; color:#64748b; background:#f1f5f9; border:1px solid #e2e8f0;
+}
+.tabs .lockbtn:hover{ background:#e8eef7; }
+.tabs .lockbtn.on{ color:var(--accent-d); background:var(--accent-sk); border-color:#bfe4f8; box-shadow:0 8px 16px -14px var(--accent); }
+.tabs .lockbtn:active{ transform:translateY(1px); }
 
 .toolbar{
   display:flex; align-items:center; gap:8px; padding:10px 14px; background:#fbfdff;
@@ -686,14 +706,17 @@ details.help code{ background:#f1f5f9; padding:1px 5px; border-radius:5px; font-
 
 /* ---------- 반응형 다듬기 ---------- */
 @media(max-width:819px){
-  .tabs{ display:flex; padding:0 4px; }
+  .tabs{ padding:0 4px; gap:2px; }
+  .tablist{ gap:0; }
   .tab{ flex:1 1 0; min-width:0; padding:10px 1px 8px; font-size:11.5px; gap:2px; letter-spacing:-0.03em; }
   .tab .lk{ display:none; }
+  .tabs .lockbtn{ width:36px; height:34px; margin-left:2px; font-size:15px; }
   .toolbar{ padding:8px 12px; }
   .mrow{ grid-template-columns:56px minmax(0,1fr) auto; }
 }
 @media(min-width:820px){
-  .tabs{ justify-content:flex-start; }
+  /* PC에서는 탭이 내용 폭만큼만 차지해, 자물쇠가 💰 정산 바로 옆에 붙습니다 */
+  .tablist{ justify-content:flex-start; flex:0 1 auto; }
 }
 
 /* ---------- 🔗 가족 공유 링크 ---------- */
@@ -743,8 +766,6 @@ details.help code{ background:#f1f5f9; padding:1px 5px; border-radius:5px; font-
 .packstat.err{ color:#b91c1c; background:#fef2f2; border-top-color:#fde2e2; }
 
 /* ---------- 🔒 편집 잠금 · 일정 탭 편집 버튼 · 끌어서 순서 바꾸기 ---------- */
-.appbar .lockbtn{ font-size:15px; }
-.appbar .lockbtn.on{ background:#e6f6fe; box-shadow:inset 0 0 0 1.5px #7dd3fc; }
 .rowacts.edt{ opacity:1; gap:4px; align-items:center; }
 .rdrag{
   display:grid; place-items:center; width:22px; height:34px; border-radius:8px;
@@ -806,21 +827,12 @@ body.rowdragging *{ cursor:grabbing !important; }
   .mdaysep{ margin:16px 2px 0; }
 }
 
-/* 탭별 자물쇠 버튼 (툴바) */
+/* 툴바 — 내용이 길면 줄을 바꿔 버튼이 잘리지 않게 */
 .toolbar{ flex-wrap:wrap; }
-.toolbar .lockbtn{
-  flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center;
-  width:34px; height:34px; padding:0; border-radius:10px;
-  font-size:16px; line-height:1; color:#64748b; background:#f1f5f9; border:1px solid #e2e8f0;
-}
-.toolbar .lockbtn:hover{ background:#e8eef7; }
-.toolbar .lockbtn.on{ color:var(--accent-d); background:var(--accent-sk); border-color:#bfe4f8; box-shadow:0 8px 16px -14px var(--accent); }
-.toolbar .lockbtn:active{ transform:translateY(1px); }
 .pk.locked{ opacity:.72; }
 .pk.locked:active{ transform:none; }
 .packadd input:disabled{ background:#f7fafd; color:#94a3b8; }
 @media(max-width:430px){
-  .toolbar .lockbtn{ width:32px; height:32px; padding:0; font-size:15px; }
   .toolbar .btn.sm{ padding:6px 8px; font-size:12.5px; }
   .toolbar .lbl{ font-size:12px; }
 }
