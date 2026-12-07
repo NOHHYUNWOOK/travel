@@ -15,7 +15,9 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const WDAY = ['일', '월', '화', '수', '목', '금', '토'];
 const SLOTS = ['오전', '오후'];
 const SETTLE_PW = '1019';
-/* 이동방법 — 일정 편집 창에서 아이콘으로 고릅니다. moveBy 값이 없는 예전 항목은 차량(🚗)으로 봅니다 */
+/* 이동방법 — 일정 편집 창에서 아이콘으로 고릅니다.
+   고르지 않을 수 있고(빈 값 '') 그때는 아이콘도 비고줄 표기도 없습니다.
+   이동방법 칸이 생기기 전(2026-12-04 이전) 자료는 칸 자체가 없어, 이동시간이 있으면 예전처럼 차량(🚗)으로 봅니다 */
 const MOVEBY = [
   { v: 'walk', ic: '🚶', nm: '도보' },
   { v: 'car', ic: '🚗', nm: '차량' },
@@ -24,13 +26,17 @@ const MOVEBY = [
   { v: 'flight', ic: '✈️', nm: '비행기' },
 ];
 function moveByOf(it) {
-  const v = String((it && it.moveBy) || '').trim();
-  return MOVEBY.some(m => m.v === v) ? v : 'car';
+  if (!it) return '';
+  const raw = it.moveBy;
+  /* 칸이 아예 없는 예전 항목 — 이동시간이 있으면 차량, 없으면 고르지 않은 상태 */
+  if (raw == null) return String(it.moveTime || '').trim() ? 'car' : '';
+  const v = String(raw).trim();
+  return MOVEBY.some(m => m.v === v) ? v : '';
 }
-function moveById(it) { const v = moveByOf(it); return MOVEBY.find(m => m.v === v) || MOVEBY[1]; }
-function moveByIcon(it) { return moveById(it).ic; }
-function moveByLabel(it) { return moveById(it).nm; }
-const BUILD = '2026-12-04m';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+function moveById(it) { const v = moveByOf(it); return v ? (MOVEBY.find(m => m.v === v) || null) : null; }
+function moveByIcon(it) { const m = moveById(it); return m ? m.ic : ''; }
+function moveByLabel(it) { const m = moveById(it); return m ? m.nm : ''; }
+const BUILD = '2026-12-07a';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -137,7 +143,8 @@ function normItem(o) {
     title: o.title || '',
     memo: o.memo || '',
     moveTime: o.moveTime == null ? '' : String(o.moveTime),   /* 이동시간 — 예: 1시간 30분 */
-    moveBy: o.moveBy == null || o.moveBy === '' ? 'car' : String(o.moveBy),   /* 이동방법  walk·car·train·bus·flight */
+    /* 이동방법 — 고르지 않은 상태('')가 기본. 칸이 없던 예전 항목은 이동시간이 있을 때만 차량으로 봅니다 */
+    moveBy: o.moveBy == null ? (String(o.moveTime || '').trim() ? 'car' : '') : String(o.moveBy),   /* walk·car·train·bus·flight·'' */
     park: o.park || '',
     parkFee: o.parkFee == null ? '' : String(o.parkFee),
     pack: Array.isArray(o.pack) ? o.pack.filter(Boolean) : [],
@@ -1552,7 +1559,10 @@ function parkFeeText(it) {
 function moveTimeCell(it) {
   const v = String((it && it.moveTime) || '').trim();
   if (!v) return '<span style="color:#c6d3e2">—</span>';
-  return '<span class="mvt" title="이동방법 · ' + moveByLabel(it) + '">' + moveByIcon(it) + ' ' + esc(v) + '</span>';
+  const icon = moveByIcon(it);
+  /* 이동방법을 고르지 않았으면 아이콘 없이 적은 시간만 보입니다 */
+  if (!icon) return '<span class="mvt" title="이동시간">' + esc(v) + '</span>';
+  return '<span class="mvt" title="이동방법 · ' + moveByLabel(it) + '">' + icon + ' ' + esc(v) + '</span>';
 }
 function parkLink(it) {
   const label = String(it.park || '').trim();
@@ -1716,9 +1726,11 @@ function mobileDays(t, variantIn) {
       s.items.forEach(it => {
         /* 📅 일정 탭 — 큰 편집 버튼 하나 + 왼쪽 손잡이로 끌어서 순서 바꾸기 (삭제는 편집 창에서) */
         if (variant === 'schedule') {
-          /* 비고 줄은 🚗 이동시간 · 메모만 — 주차는 🅿️ 주차 탭에서 봅니다 */
+          /* 비고 줄은 이동수단+이동시간 · 메모만 — 주차는 🅿️ 주차 탭에서 봅니다.
+             이동방법을 고르지 않은 항목은 이동시간이 적혀 있어도 비고 줄에 넣지 않습니다 */
           const parts = [];
-          if (String(it.moveTime || '').trim()) parts.push(moveByIcon(it) + ' ' + esc(String(it.moveTime).trim()));
+          const mvIcon = moveByIcon(it);
+          if (mvIcon && String(it.moveTime || '').trim()) parts.push(mvIcon + ' ' + esc(String(it.moveTime).trim()));
           if (it.memo) parts.push(esc(it.memo));
           const sub = parts.length ? '<span class="sub">' + parts.join(' · ') + '</span>' : '';
           h += '<div class="mrow sch' + (readOnly ? ' ro' : '') + '" data-id="' + it.id + '"' + (!readOnly && editOn ? ' data-act="item:edit"' : '') + '>' +
@@ -2081,12 +2093,14 @@ function parkOptDelete(v) {
 }
 function itemModal(t, item, pre, fromSettle) {
   const isNew = !item;
-  const it = item || { date: (pre && pre.date) || t.start, slot: (pre && pre.slot) || '오전', kind: '일정', title: '', memo: '', moveTime: '', park: '', parkFee: '', pack: [], budget: '', spend: '' };
+  const it = item || { date: (pre && pre.date) || t.start, slot: (pre && pre.slot) || '오전', kind: '일정', title: '', memo: '', moveTime: '', moveBy: '', park: '', parkFee: '', pack: [], budget: '', spend: '' };
   const dates = groupsOf(t).map(g => g.date);
   const kindOpts = ST.kinds.map(k => '<button type="button" class="sg' + (k === it.kind ? ' on' : '') + '" data-act="pick:kind" data-v="' + esc(k) + '">' + esc(k) + '</button>').join('');
-  /* 이동방법 아이콘 5종 — 도보·차량·기차·버스·비행기 */
+  /* 이동방법 아이콘 5종 — 도보·차량·기차·버스·비행기. 하나도 고르지 않을 수 있습니다(기본값 = 고르지 않음) */
   const mvNow = moveByOf(it);
-  const moveOpts = MOVEBY.map(m => '<button type="button" class="sg ic' + (m.v === mvNow ? ' on' : '') + '" data-act="pick:moveby" data-v="' + m.v + '" title="' + m.nm + '" aria-label="' + m.nm + '">' + m.ic + '</button>').join('');
+  const moveOpts = MOVEBY.map(m => '<button type="button" class="sg ic' + (m.v === mvNow ? ' on' : '') + '" data-act="pick:moveby" data-v="' + m.v + '" title="' + m.nm + '" aria-label="' + m.nm + '" aria-pressed="' + (m.v === mvNow ? 'true' : 'false') + '">' + m.ic + '</button>').join('') +
+    /* 고른 아이콘을 다시 누르거나 이 「없음」을 누르면 해제됩니다 */
+    '<button type="button" class="sg mvnone" data-act="pick:moveby-none" title="이동방법 없음" aria-label="이동방법 없음"' + (mvNow ? '' : ' hidden') + '>없음</button>';
   UI.parkMgr = false; /* 창을 열 때마다 주차 옵션 정리 칸은 접힌 채로 */
   const parkOpts = parkChipHtml(it.park || '');
   openLayer('<div class="mask" data-mask><div class="modal" role="dialog" aria-modal="true">' +
@@ -2102,7 +2116,7 @@ function itemModal(t, item, pre, fromSettle) {
     '<div class="field"><label>메모</label><input class="txt" id="iMemo" value="' + esc(it.memo) + '" placeholder="예: 옥빙수, 올래떡, 옥강정" autocomplete="off"></div>' +
     '<div class="field"><label>이동시간 · 이동방법</label><input class="txt" id="iMove" value="' + esc(it.moveTime || '') + '" placeholder="예: 1시간 30분 · 45분" autocomplete="off">' +
     '<div class="seg movby" id="iMoveBy">' + moveOpts + '</div>' +
-    '<p class="hint">고른 아이콘은 일정 탭 비고줄에서 <b>🚶 10분</b> 처럼 이동시간 앞에 붙습니다(고르지 않으면 🚗). 아이콘은 누르면 바로 바뀝니다.</p></div>' +
+    '<p class="hint">고른 아이콘은 일정 탭 비고줄에 <b>🚶 10분</b> 처럼 붙습니다. 고르지 않으면 비고줄에 아무것도 나오지 않습니다 — 고른 아이콘을 다시 누르면 해제됩니다.</p></div>' +
     '<div class="field"><label>주차</label><input class="txt" id="iPark" value="' + esc(it.park || '') + '" placeholder="주차장 이름 (예: 정선공영주차장)" autocomplete="off">' +
     '<div class="seg" id="iParkChips" style="margin-top:8px">' + parkOpts + '</div>' +
     '<div class="optpanel" id="pkOptsBox" hidden>' + parkOptsBoxHtml() + '</div>' +
@@ -2122,16 +2136,31 @@ function itemModal(t, item, pre, fromSettle) {
     '<button class="btn primary" data-act="item:save" data-id="' + (it.id || '') + '">' + (isNew ? '추가' : '저장') + '</button></div>' +
     '</div></div>');
   UI.itemModal = { trip: t, item: it, isNew: isNew, slot: it.slot, kind: it.kind, park: it.park || '', moveBy: moveByOf(it), fromSettle: !!fromSettle };
+  syncMoveSeg();
   setTimeout(() => { const el = $('#iTitle'); if (el) el.focus(); }, 60);
 }
 
+/* 편집 창 이동방법 줄 — 고른 아이콘 하나만 켜고, 고른 것이 있으면 「없음」을 보입니다 */
+function syncMoveSeg() {
+  const m = UI.itemModal; if (!m) return;
+  const v = m.moveBy || '';
+  $$('#iMoveBy .sg').forEach(b => {
+    if (b.dataset.act !== 'pick:moveby') return;
+    const on = b.dataset.v === v;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  const none = $('#iMoveBy .mvnone');
+  if (none) none.hidden = !v;   /* 하나를 골랐을 때만 「없음」으로 해제할 수 있게 보입니다 */
+}
 function readItemModal() {
   const m = UI.itemModal; if (!m) return null;
   const parkEl = $('#iPark');
   return {
     date: $('#iDate').value, slot: m.slot, kind: m.kind, title: $('#iTitle').value.trim(),
     memo: $('#iMemo').value.trim(), moveTime: $('#iMove') ? $('#iMove').value.trim() : (m.item && m.item.moveTime) || '',
-    moveBy: m.moveBy || moveByOf(m.item), park: parkEl ? parkEl.value.trim() : (m.park || ''),
+    /* 고르지 않은 상태('')도 그대로 저장 — 예전 값을 되살리지 않습니다 */
+    moveBy: m.moveBy == null ? '' : String(m.moveBy), park: parkEl ? parkEl.value.trim() : (m.park || ''),
     parkFee: $('#iParkFee').value.trim(), pack: splitPack($('#iPack').value),
     budget: $('#iBudget').value.trim(), spend: $('#iSpend').value.trim(),
   };
@@ -2825,12 +2854,14 @@ function act(name, el, e) {
     case 'item:down': { if (moveItem(t, el.dataset.id, 1)) { rerenderTrip(); const it2 = findItem(t, el.dataset.id); if (UI.itemModal && it2) itemModal(t, it2); } break; }
     /* --- pick / add options in modal --- */
     case 'pick:slot': { UI.itemModal.slot = el.dataset.v; $$('#iSlot .sg').forEach(b => b.classList.toggle('on', b.dataset.v === el.dataset.v)); break; }
+    /* 같은 아이콘을 다시 누르면 해제 — 아무 이동수단도 고르지 않은 상태로 돌아갑니다 */
     case 'pick:moveby': {
       const v = el.dataset.v; if (!MOVEBY.some(m => m.v === v)) break;
-      UI.itemModal.moveBy = v;
-      $$('#iMoveBy .sg').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+      UI.itemModal.moveBy = (UI.itemModal.moveBy === v) ? '' : v;
+      syncMoveSeg();
       break;
     }
+    case 'pick:moveby-none': { UI.itemModal.moveBy = ''; syncMoveSeg(); break; }
     case 'pick:kind': {
       const v = el.dataset.v; UI.itemModal.kind = v; UI.itemModal.kindAuto = false;
       $$('#iKind .sg').forEach(b => { if (b.dataset.v != null) b.classList.toggle('on', b.dataset.v === v); });

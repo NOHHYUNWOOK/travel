@@ -625,6 +625,9 @@ textarea.txt{ resize:vertical; min-height:64px; line-height:1.5; }
 .seg.movby{ margin-top:8px; gap:6px; }
 .seg .sg.ic{ min-width:46px; height:42px; padding:0 10px; font-size:19px; line-height:1; }
 .seg .sg.ic.on{ box-shadow:inset 0 0 0 1px var(--accent); }
+/* 이동방법 해제 「없음」 — 하나를 골랐을 때만 옆에 나타납니다 */
+.seg .sg.mvnone{ height:42px; padding:0 12px; font-size:12.5px; color:#64748b; background:#f6f9fd; border-color:#dfe7f1; }
+.seg .sg.mvnone[hidden]{ display:none; }
 
 .chipadd{ display:flex; gap:6px; margin-top:7px; }
 .chipadd input{ flex:1; min-width:0; padding:8px 11px; border-radius:10px; border:1px solid var(--line); background:#fbfdff; font-size:13.5px; }
