@@ -1409,12 +1409,9 @@ function renderFamilyHome() {
   if (UI.year == null || years.indexOf(UI.year) < 0) UI.year = famDefaultYear(years);
   const list = tripsOfYear(UI.year);
   const when = FAM.updatedAt ? new Date(FAM.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-  const head = '<div class="famhead"><div class="fht"><span class="big">👨‍👩‍👧‍👦</span><div><div class="ttl">우리 가족 여행</div>' +
-    '<div class="sub">지난 여행부터 앞으로 추가되는 여행까지 자동으로 보여요</div></div></div>' +
-    '<p class="hint">일정(메모 포함)·주차는 보기만, <b>준비물 체크·추가</b>와 <b>사진 올리기</b>는 가족 모두 함께 할 수 있습니다. 정산은 보이지 않습니다.</p>' +
-    '<div class="famact">' + (INSTALL.installed ? '<span class="tagro">📱 홈 화면 앱으로 열고 있습니다</span>' : '<button class="btn primary sm" data-act="fam:install">📲 앱으로 설치하기</button>') +
-    '<button class="btn ghost sm" data-act="fam:reload">🔄 새로고침</button></div></div>';
-  $('#view').innerHTML = head +
+  /* 상단 설명 패널(`우리 가족 여행`)은 없앴습니다 — 앱 설치·새로고침은 위 헤더에 있고,
+     연도 칩 바로 아래로 여행 목록이 올라옵니다. */
+  $('#view').innerHTML =
     '<div class="year-head"><h2>' + UI.year + '년</h2><span class="cnt">' + (list.length ? list.length + '개 여행' : '') + '</span></div>' +
     (list.length ? '<div class="trip-list">' + list.map(famCard).join('') + '</div>' :
       '<div class="empty"><span class="big">🧳</span><p>' + UI.year + '년에는 아직 여행이 없습니다.<br>여행을 만든 분이 여행을 추가하면 여기에 바로 보입니다.</p></div>') +
