@@ -1462,11 +1462,10 @@ function installApp() {
 /* ---------------- trip view ---------------- */
 /* 📝 메모 탭은 없앴습니다 — 메모는 📅 일정 탭에 항목 아래로 함께 보입니다. 💰 정산은 맨 오른쪽 끝. */
 const TABS = [['schedule', '📅 일정'], ['park', '🅿️ 주차'], ['packing', '🎒 준비물'], ['gallery', '📷 갤러리'], ['settle', '💰 정산']];
+/* 안내 배너 — 단일 공유 링크(`?share=`)로 열었을 때만 씁니다.
+   가족 공유(`?family=`)에는 배너를 그리지 않습니다(일정·주차·준비물·갤러리 어느 탭에서도) —
+   탭 줄 바로 아래로 `항목 n개`·`🔒 보기 전용`과 본문이 올라옵니다. */
 function shareBar() {
-  if (familyMode()) {
-    const when = FAM.updatedAt ? ' · ' + new Date(FAM.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 갱신' : '';
-    return '<div class="sharebar"><span class="ic">👨‍👩‍👧‍👦</span><div>가족 공유 모드<b> · 일정 보기 · 준비물 체크 · 사진 올리기</b><span class="sub">수정·삭제·정산은 없습니다' + esc(when) + '</span></div></div>';
-  }
   const when = SHARE.updatedAt ? ' · ' + new Date(SHARE.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 갱신' : '';
   return '<div class="sharebar"><span class="ic">🔗</span><div>가족 공유 모드<b> · 일정 보기 · 사진 올리기</b><span class="sub">보기 전용 (수정·삭제·정산 없음)' + esc(when) + '</span></div></div>';
 }
@@ -1484,7 +1483,9 @@ function renderTripView() {
   const t = currentTrip();
   if (!t) { if (!shareMode()) { UI.view = 'home'; renderAll(); } return; }
   renderTabbar();
-  $('#view').innerHTML = (shareMode() ? shareBar() : '') + tabContent(t);
+  /* 가족 공유 모드에는 안내 배너를 그리지 않습니다 — 모든 탭 공통 */
+  const bar = (shareMode() && !familyMode()) ? shareBar() : '';
+  $('#view').innerHTML = bar + tabContent(t);
   if (shareMode() && UI.tab === 'packing') paintPackStatus();
 }
 
