@@ -145,6 +145,7 @@ worker/travel-r2-worker.js   Cloudflare Worker + R2 (사진 저장)
 worker/README.md             Worker 배포 안내
 tests/ledger-import-test.py  💳 가계부 가져오기 라이브 검사(가짜 GitHub 응답 · PC/모바일)
 tests/lock-tabs-test.py      🔒 상단 통합 자물쇠·정산 돈 아이콘·스크롤 고정 검사(PC/모바일/가족 화면)
+tests/family-trip-nosharebar-test.py  👨‍👩‍👧‍👦 가족 여행 상세 네 탭 안내 배너 없음·본문 바로 표시 검사(390) · 단일 공유 배너 유지
 ```
 
 ## 자료 형식
