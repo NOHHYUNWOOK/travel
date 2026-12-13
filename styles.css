@@ -540,12 +540,15 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 }
 
 /* ---------- gallery ---------- */
-/* 📍 장소 버튼 줄 — 상단에 고정하지 않습니다. 사진을 가리지 않게 스크롤하면 그냥 위로 올라갑니다.
+/* 📍 장소 버튼 줄 — 스크롤해도 탭 줄 바로 아래에 붙어 있습니다(position: sticky).
+   붙는 위치(top)는 탭 줄 높이를 재서 --tabbar-h 로 넘깁니다(gallery.js syncStickyTop).
    장소가 많으면 옆으로 밀어 봅니다(한 줄 가로 스크롤). */
 #galJumpBar{
+  position:sticky; top:var(--tabbar-h, 48px); z-index:23;
   display:flex; align-items:center; gap:6px;
   margin:0 -14px 4px; padding:8px 14px;
   background:#f7fbff; border-top:1px solid var(--line); border-bottom:1px solid var(--line);
+  box-shadow:0 10px 16px -18px rgba(15,35,60,.55);
   overflow-x:auto; overflow-y:hidden; white-space:nowrap;
   scrollbar-width:none; -webkit-overflow-scrolling:touch;
 }

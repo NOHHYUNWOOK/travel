@@ -2826,6 +2826,8 @@ function act(name, el, e) {
     case 'tab:set': {
       const changed = UI.tab !== el.dataset.tab;
       UI.tab = el.dataset.tab;
+      /* 갤러리에 들어올 때는 장소 패널을 모두 접힌 상태로 — 같은 탭을 다시 눌러도 그대로 둠 */
+      if (changed && UI.tab === 'gallery' && window.TravelGallery) window.TravelGallery.resetPanels();
       if (UI.tab === 'settle') bioAutoOnce = false;   /* 정산 탭에 들어올 때마다 지문 자동 시도 1회 */
       renderTripView();
       /* 💰 정산 탭을 누른 바로 그 클릭 제스처 안에서(await·setTimeout 없이) 지문 창을 띄웁니다 */

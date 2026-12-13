@@ -444,19 +444,24 @@
   }
 
   /* ---------------- 📍 장소 버튼 줄 · 패널 접기/펼치기 ----------------
-     사진을 가리는 상단 고정 바는 두지 않습니다(스크롤하면 사진과 함께 위로 올라감).
-     대신 툴바 바로 아래 장소 버튼으로 한 장소만 펼쳐 그 사진들만 쭉 볼 수 있고,
-     각 패널의 제목 줄을 누르면 그 패널만 접히고 펼쳐집니다 — 선택 상태는 여행별로 기억합니다. */
+     장소 버튼 줄은 스크롤해도 화면 위(탭 줄 바로 아래)에 붙어 있습니다(position: sticky).
+     장소 버튼을 누르면 그 장소만 펼치고, 같은 버튼을 한 번 더 누르면 모두 접힙니다.
+     각 패널의 제목 줄(▾/▸)로도 하나씩 여닫고, 갤러리에 들어올 때는 모두 접힌 상태로 시작합니다. */
   function uiState(t) {
     const id = t ? t.id : '_';
     if (!G.ui) G.ui = {};
-    if (!G.ui[id]) G.ui[id] = { closed: {}, solo: '' };
+    if (!G.ui[id]) G.ui[id] = { mode: 'none', solo: '', closed: {} };
     return G.ui[id];
   }
+  /* mode — none(모두 접힘, 기본) · all(전체 펼침) · solo(한 장소만) · manual(하나씩 여닫음) */
   function panelOpen(st, place) {
-    if (st.solo) return st.solo === place;
-    return !st.closed[place];
+    if (st.mode === 'all') return true;
+    if (st.mode === 'solo') return st.solo === place;
+    if (st.mode === 'manual') return !st.closed[place];
+    return false;
   }
+  /* 갤러리에 새로 들어올 때(탭 이동·여행 전환) 모두 접힌 상태로 되돌립니다 */
+  function resetPanels() { G.ui = {}; }
   function jumpGroups(photos) {
     const t = trip();
     return panelGroups(photos, t ? G.places[t.id] : []);
@@ -465,13 +470,20 @@
     const groups = jumpGroups(photos);
     if (!groups.length) return '';
     const st = uiState(trip());
-    const anyClosed = groups.some(g => !panelOpen(st, g.place));
+    const allOn = st.mode === 'all';
     return '<div id="galJumpBar" role="group" aria-label="장소별로 보기">' +
-      '<button type="button" class="gjchip gjall' + (!st.solo && !anyClosed ? ' on' : '') + '" data-act="gal:solo" data-place="" ' +
-      'aria-pressed="' + (!st.solo && !anyClosed ? 'true' : 'false') + '">전체</button>' +
-      groups.map(g => '<button type="button" class="gjchip' + (st.solo === g.place ? ' on' : '') + '" data-act="gal:solo" data-place="' + esc2(g.place) + '" ' +
-        'aria-pressed="' + (st.solo === g.place ? 'true' : 'false') + '">📍 ' + esc2(g.place) + ' <span class="gj-n">(' + g.items.length + ')</span></button>').join('') +
+      '<button type="button" class="gjchip gjall' + (allOn ? ' on' : '') + '" data-act="gal:solo" data-place="" ' +
+      'aria-pressed="' + (allOn ? 'true' : 'false') + '">전체</button>' +
+      groups.map(g => '<button type="button" class="gjchip' + (st.mode === 'solo' && st.solo === g.place ? ' on' : '') + '" data-act="gal:solo" data-place="' + esc2(g.place) + '" ' +
+        'aria-pressed="' + (st.mode === 'solo' && st.solo === g.place ? 'true' : 'false') + '">📍 ' + esc2(g.place) + ' <span class="gj-n">(' + g.items.length + ')</span></button>').join('') +
       '</div>';
+  }
+  /* 장소 버튼 줄이 탭 줄 바로 아래에 붙도록 탭 줄 높이를 CSS 변수로 넘깁니다 */
+  function syncStickyTop() {
+    const tb = document.getElementById('tabbar');
+    if (!tb) return;
+    const h = Math.round(tb.getBoundingClientRect().height);
+    document.documentElement.style.setProperty('--tabbar-h', h + 'px');
   }
   /* 화면에 있는 패널·장소 버튼만 상태에 맞춰 다시 칠합니다(사진은 다시 그리지 않음) */
   function paintPanels() {
@@ -488,10 +500,9 @@
       }
       const body = s.querySelector('.gbody'); if (body) body.hidden = !open;
     });
-    const anyClosed = Array.prototype.some.call(sections, s => s.classList.contains('isclosed'));
     Array.prototype.forEach.call(document.querySelectorAll('#galJumpBar .gjchip'), b => {
       const p = b.dataset.place || '';
-      const on = p ? (st.solo === p) : (!st.solo && !anyClosed);
+      const on = p ? (st.mode === 'solo' && st.solo === p) : (st.mode === 'all');
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
@@ -500,24 +511,34 @@
   function togglePanel(place) {
     const t = trip(); if (!t) return;
     const st = uiState(t);
-    const all = jumpGroups(G.cache[t.id] || []).map(g => g.place);
-    if (st.solo) {
-      /* 한 장소만 보던 중 — 다른 곳을 누르면 그곳만 펼치고,
-         보던 그 장소를 다시 누르면 사진이 다 사라지지 않게 전체 펼침으로 돌아갑니다 */
-      const was = st.solo; st.solo = '';
-      if (place === was) { st.closed = {}; }
-      else { all.forEach(p => { st.closed[p] = true; }); st.closed[place] = false; }
-    } else {
+    if (st.mode === 'solo') {
+      /* 한 장소만 보던 중 — 그 장소를 다시 누르면 모두 접힘, 다른 곳을 누르면 그곳만 펼침 */
+      if (st.solo === place) { st.mode = 'none'; st.solo = ''; }
+      else st.solo = place;
+    } else if (st.mode === 'all') {
+      /* 전체 펼침에서 하나만 접으면 나머지는 그대로 — 이후로는 하나씩 여닫는 상태 */
+      st.mode = 'manual'; st.closed = {}; st.closed[place] = true;
+    } else if (st.mode === 'manual') {
       st.closed[place] = !st.closed[place];
+    } else {
+      /* 모두 접힌 상태에서 제목 줄을 누르면 그 패널만 펼침 */
+      st.mode = 'solo'; st.solo = place;
     }
     paintPanels();
   }
-  /* 장소 버튼 — 그 장소만 펼치고 나머지는 접기 / 같은 버튼 다시 누르거나 「전체」면 모두 펼치기 */
+  /* 장소 버튼 — 그 장소만 펼치고 나머지는 접기 / 같은 버튼을 한 번 더 누르면 모두 접힘
+     「전체」는 누를 때마다 전체 펼침 ↔ 전체 접힘 */
   function soloPlace(place) {
     const t = trip(); if (!t) return;
     const st = uiState(t);
-    if (!place || st.solo === place) { st.solo = ''; st.closed = {}; }
-    else st.solo = place;
+    if (!place) {
+      st.mode = st.mode === 'all' ? 'none' : 'all';
+      st.solo = ''; st.closed = {};
+    } else if (st.mode === 'solo' && st.solo === place) {
+      st.mode = 'none'; st.solo = '';
+    } else {
+      st.mode = 'solo'; st.solo = place;
+    }
     paintPanels();
     /* 누른 장소 버튼이 줄 안에서 보이게 */
     const bar = document.getElementById('galJumpBar');
@@ -534,6 +555,8 @@
   /* ---------------- 탭 HTML ---------------- */
   function tabHtml(t) {
     if (!G.cache[t.id] && !G.loading[t.id]) load(t.id);
+    /* 장소 버튼 줄(sticky)이 탭 줄 바로 아래에 붙도록 높이를 다시 썹니다 — 줄이 붙기 전 안전하게 */
+    try { requestAnimationFrame(syncStickyTop); } catch (e) { setTimeout(syncStickyTop, 0); }
     const sh = guest();
     const photos = G.cache[t.id] || [];
     const notice = on()
@@ -939,6 +962,8 @@
       G.places[t.id] = (j && Array.isArray(j.customPlaces)) ? j.customPlaces.slice(0, 200)
         : (cur.indexOf(place) < 0 ? cur.concat([place]) : cur);
       if (!on()) saveLocalPlaces(t.id, G.places[t.id]);
+      /* 방금 만든 패널은 바로 펼쳐서 보여 줍니다(그 외 패널은 그대로) */
+      const st = uiState(t); st.mode = 'solo'; st.solo = place;
       closeRename(); repaint();
       toast('「' + place + '」 패널을 만들었습니다', { ms: 2200 });
     } catch (e) { toast('장소를 추가하지 못했습니다: ' + e.message, { ms: 3600 }); }
@@ -1068,6 +1093,9 @@
     };
     layerEl.addEventListener('pointerup', endSwipe, true);
     layerEl.addEventListener('pointercancel', endSwipe, true);
+    /* 화면 폭·글자 크기가 바뀌면 탭 줄 높이도 바뀌므로 장소 버튼 줄 붙는 자리를 다시 재겠습니다 */
+    window.addEventListener('resize', syncStickyTop);
+    window.addEventListener('orientationchange', syncStickyTop);
 
     document.addEventListener('keydown', e => {
       if (!G.viewer) return;
@@ -1165,6 +1193,8 @@
     isOn: on,
     exif: parseExif,
     paintPanels: paintPanels,
+    resetPanels: resetPanels,
+    syncStickyTop: syncStickyTop,
     groups: function () {
       const t = trip();
       return t ? panelGroups(G.cache[t.id] || [], G.places[t.id] || []).map(g => ({
