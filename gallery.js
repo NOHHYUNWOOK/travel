@@ -325,6 +325,8 @@
     };
     video.addEventListener('click', toggle);
     btn.addEventListener('click', e => { e.stopPropagation(); toggle(); });
+    /* PC에서 영상을 끌면 브라우저가 영상 자체를 끌어 버려 넘기기가 끊기지 않게 */
+    wrap.addEventListener('dragstart', e => e.preventDefault());
     sync();
   }
   /* 다음·이전 장을 미리 받아 두어 넘길 때 바로 뜨게 합니다 */
