@@ -913,6 +913,37 @@ def run(pw, out):
     out["공유 뷰어 다음"] = viewer_state(page3)
     out["공유 콘솔 오류"] = list(errors3)
     ctx3.close()
+
+    # ── 사진이 한 장도 없을 때도 ＋ 장소 로 빈 패널이 보이는지 ──
+    reset_items()
+    del ITEMS[:]
+    META["customPlaces"][:] = []
+    ctx4 = new_ctx(browser)
+    page4 = ctx4.new_page()
+    errors4 = []
+    page4.on("console", lambda m: errors4.append(m.text) if m.type == "error" else None)
+    page4.on("pageerror", lambda e: errors4.append("pageerror: " + str(e)))
+    page4.route("**/r2mock.workers.dev/**", route_handler)
+    page4.route("**/nominatim.openstreetmap.org/**", geo_handler)
+    seed_page(page4)
+    page4.goto(BASE, wait_until="networkidle")
+    page4.wait_for_selector('[data-act="trip:open"]', timeout=8000)
+    page4.click('[data-act="trip:open"]')
+    page4.wait_for_selector('[data-act="tab:set"][data-tab="gallery"]', timeout=8000)
+    page4.click('[data-act="tab:set"][data-tab="gallery"]')
+    page4.wait_for_timeout(900)
+    out["사진 0장"] = {"empty": page4.evaluate("() => !!document.querySelector('.empty')"),
+                    "addPlace": page4.evaluate("() => !!document.querySelector('[data-act=\"gal:addplace\"]')")}
+    page4.click('[data-act="gal:addplace"]')
+    page4.wait_for_selector('#layer .psheet', timeout=4000)
+    page4.fill('#layer .psheet .cplace', '빈 장소 패널')
+    page4.click('#layer .psheet [data-act="gal:addsave"]')
+    page4.wait_for_timeout(800)
+    out["사진 0장 빈 패널"] = {"panels": panels(page4),
+                          "custom": list(META["customPlaces"])}
+    page4.screenshot(path=os.path.join(SHOTS, "gallery-empty-with-panel.png"))
+    out["사진 0장 콘솔 오류"] = list(errors4)
+    ctx4.close()
     browser.close()
 
 
@@ -1036,6 +1067,11 @@ def place_checks(out):
             and out["가족 뷰어"]["placeDisplay"] == "none" and out["공유 뷰어"]["placeDisplay"] == "none",
         "가족도 장소별 패널로 보임": "하이원 리조트" in famp and famp["하이원 리조트"]["count"] == 1
             and famp["위치 미분류"]["count"] == 1,
+        "사진 0장에서도 ＋ 장소 → 빈 패널": out["사진 0장"]["empty"] and out["사진 0장"]["addPlace"]
+            and len(out["사진 0장 빈 패널"]["panels"]) == 1
+            and out["사진 0장 빈 패널"]["panels"][0]["place"] == "빈 장소 패널"
+            and out["사진 0장 빈 패널"]["panels"][0]["count"] == 0,
+        "사진 0장 콘솔 오류 0": not out["사진 0장 콘솔 오류"],
         "EXIF GPS·촬영시각 파싱": ex.get("lat") == 37.2204 and ex.get("lng") == 128.8166
             and ex.get("takenAt") == "2026-12-13T15:04:05",
         "EXIF 사진 업로드 — lat·lng·place·takenAt 전송": upq.get("lat") == ["37.15"] and upq.get("lng") == ["128.2"]

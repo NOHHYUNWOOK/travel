@@ -449,7 +449,7 @@
           ? '<div class="notice blue"><div>🔗 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
         : '')
       : '<div class="notice"><div><b>R2 미설정</b> — 지금 올리는 사진은 <b>이 기기에만</b> 저장됩니다. ⚙ 설정에서 Worker 주소·토큰을 넣으면 폰·PC에서 함께 봅니다.</div></div>';
-    const grid = photos.length ? panelsHtml(photos) : '<div class="empty" style="margin:12px"><span class="big">📷</span><p>' + (G.loading[t.id] ? '사진을 불러오는 중…' : (sh ? '아직 사진이 없습니다.<br>가족이 찍은 사진·영상을 여기서 바로 올려 보세요.' : '아직 사진이 없습니다.<br>여행 중 찍은 사진·영상을 올려 보세요.')) + '</p>' +
+    const grid = (photos.length || (G.places[t.id] || []).length) ? panelsHtml(photos) : '<div class="empty" style="margin:12px"><span class="big">📷</span><p>' + (G.loading[t.id] ? '사진을 불러오는 중…' : (sh ? '아직 사진이 없습니다.<br>가족이 찍은 사진·영상을 여기서 바로 올려 보세요.' : '아직 사진이 없습니다.<br>여행 중 찍은 사진·영상을 올려 보세요.')) + '</p>' +
       '<button class="btn primary" data-act="gal:pick">＋ 사진 추가</button></div>';
     return '<div class="toolbar"><div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' + esc2(G.status || ('사진 ' + photos.length + '장')) + '</span></div>' +
       (sh ? '' : '<button class="btn ghost sm" data-act="settings:open">⚙️ R2 설정</button>') +
