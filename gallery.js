@@ -433,7 +433,7 @@
       return '<section class="galpanel' + (g.empty ? ' isempty' : '') + (open ? '' : ' isclosed') + '" data-place="' + esc2(g.place) + '">' +
         '<div class="ghead" data-act="gal:toggle" data-place="' + esc2(g.place) + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">' +
         '<span class="gc" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
-        '<span class="gp">📍 ' + esc2(g.place) + '</span>' +
+        '<span class="gp" title="' + esc2(g.place) + '">📍 ' + esc2(g.place) + '</span>' +
         '<span class="gn">' + g.items.length + '장</span>' + acts + '</div>' +
         '<div class="gbody"' + (open ? '' : ' hidden') + '>' +
         (g.items.length
