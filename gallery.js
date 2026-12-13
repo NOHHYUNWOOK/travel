@@ -5,7 +5,7 @@
    ========================================================================= */
 (function () {
   const T = () => window.__travel;
-  const G = { cache: {}, loading: {}, urls: {}, status: '', viewer: null, pending: 0 };
+  const G = { cache: {}, loading: {}, urls: {}, status: '', viewer: null, pending: 0, sharing: false };
 
   function cfg() { return T().GAL; }
   /* 🔗 가족 공유 링크로 열었을 때 — 토큰 없이 shareId 로만 오갑니다 */
@@ -49,6 +49,14 @@
   }
   function authHeaders() { return guest() ? {} : { Authorization: 'Bearer ' + (cfg().token || '') }; }
   function isVideo(p) { return /^video\//.test(p.type || '') || /\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(p.name || ''); }
+  /* 공유할 파일의 확장자 — 받아 온 Blob 의 Content-Type 을 우선합니다 */
+  function extFor(type) {
+    return ({
+      'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
+      'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif', 'image/svg+xml': 'svg',
+      'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-m4v': 'm4v',
+    }[String(type || '').toLowerCase()] || '');
+  }
   function fmtSize(n) { if (!n) return ''; return n > 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB'; }
 
   /* ---------------- IndexedDB (로컬 미리보기) ---------------- */
@@ -263,6 +271,7 @@
         '<div class="vstage"></div>' +
         '<button class="vsw next" data-act="gal:next" aria-label="다음 사진">›</button></div>' +
         '<div class="vnav"><button data-act="gal:prev">← 이전</button>' +
+        '<button class="vshare" data-act="gal:share" aria-label="이 사진 공유">📤 공유</button>' +
         '<a class="vopen" target="_blank" rel="noopener">원본 열기</a>' +
         '<button data-act="gal:next">다음 →</button></div></div>';
       root = layer.querySelector('.viewer');
@@ -362,6 +371,46 @@
     repaint();
   }
 
+  /* ---------------- 공유 (카카오톡·인스타그램 등 시스템 공유 시트) ----------------
+     링크가 아니라 실제 사진/영상 파일로 보내야 카톡·인스타에 바로 올라가므로
+     지금 보는 사진을 fetch → Blob → File 로 만들어 navigator.share({ files }) 로 넘깁니다.
+     파일 공유를 못 하는 브라우저(PC 크롬 등)에서는 원본 열기/저장을 안내합니다
+     — 관리자 화면의 파일 주소에는 업로드 토큰이, 공유 화면의 주소에는 가족 앨범 전체 열람 권한이
+       들어 있어 링크를 그대로 넘기면 의도보다 많은 것이 열리기 때문입니다. */
+  async function shareCurrent() {
+    const v = G.viewer; if (!v || G.sharing) return;
+    const p = vPhotos()[v.idx]; if (!p) return;
+    const btn = document.querySelector('#layer .vnav [data-act="gal:share"]');
+    const LABEL = '📤 공유';
+    G.sharing = true;
+    if (btn) { btn.disabled = true; btn.classList.add('busy'); btn.textContent = '준비 중…'; }
+    const restore = () => {
+      G.sharing = false;
+      if (btn) { btn.disabled = false; btn.classList.remove('busy'); btn.textContent = LABEL; }
+    };
+    try {
+      const r = await fetch(p.src, { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const blob = await r.blob();
+      const type = blob.type || (isVideo(p) ? 'video/mp4' : 'image/jpeg');
+      let name = p.name || ('photo.' + (extFor(type) || 'jpg'));
+      const ext = extFor(type);
+      if (ext && !new RegExp('\\.' + ext + '$', 'i').test(name)) name = name.replace(/\.[^.]+$/, '') + '.' + ext;
+      let file = null;
+      try { file = new File([blob], name, { type: type }); } catch (e) { file = null; }
+      if (file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        restore();                       /* 공유 창이 뜨기 전에 버튼을 원래대로 */
+        await navigator.share({ files: [file] });
+        return;
+      }
+      toast('이 브라우저에서는 파일 공유를 지원하지 않아요. 아래 「원본 열기」로 저장한 뒤 보내 주세요.', { ms: 4200 });
+    } catch (e) {
+      /* 사용자가 공유 창을 닫은 경우(AbortError)는 조용히 넘어갑니다 */
+      if (e && (e.name === 'AbortError' || e.name === 'NotAllowedError')) return;
+      toast('공유하지 못했습니다: ' + ((e && e.message) || e), { ms: 3600 });
+    } finally { restore(); }
+  }
+
   async function delPhoto(t, id) {
     if (guest()) { toast('가족 공유 링크에서는 사진을 지울 수 없습니다'); return; }
     const photos = G.cache[t.id] || [];
@@ -433,7 +482,7 @@
   })();
 
   /* ---------------- events ---------------- */
-  const GAL_ACTS = ['gal:pick', 'gal:pickvid', 'gal:view', 'gal:del', 'gal:close', 'gal:prev', 'gal:next'];
+  const GAL_ACTS = ['gal:pick', 'gal:pickvid', 'gal:view', 'gal:del', 'gal:close', 'gal:prev', 'gal:next', 'gal:share'];
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
@@ -450,6 +499,7 @@
     else if (a === 'gal:close') { closeViewer(); }
     else if (a === 'gal:prev') { stepViewer(-1); }
     else if (a === 'gal:next') { stepViewer(1); }
+    else if (a === 'gal:share') { shareCurrent(); }
   }, true);
 
   document.addEventListener('change', e => {

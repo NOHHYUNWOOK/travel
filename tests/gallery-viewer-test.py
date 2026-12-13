@@ -1,4 +1,4 @@
-"""여행 앱 갤러리 — 바로 다중 선택 · 좌우 슬라이드 뷰어 · 뷰어 안 사진 추가 검증.
+"""여행 앱 갤러리 — 바로 다중 선택 · 좌우 슬라이드 뷰어 · 뷰어 안 사진 추가 · 공유 버튼 검증.
 
 확인하는 것
   1. `＋ 사진 추가` 버튼이 `#galFile`(accept=image/*, multiple)을 바로 열고, 🎬 보조 버튼은 `#galVideo`(video/*)를 염
@@ -7,7 +7,10 @@
   4. 뷰어 안 `＋` 버튼으로 사진을 추가하면, 뷰어를 닫지 않은 채 장 수가 늘어남
   5. 동영상에서도 화살표로 다음 사진으로 넘어감
   6. 가족 공유(?family=)·공유(?share+) 화면에서도 같은 버튼·스와이프·뷰어 추가가 동작하고 삭제만 숨김
-  7. 콘솔 오류 0건
+  7. 뷰어 하단 `📤 공유` — 누르면 `navigator.share({ files: [File] })` 로 실제 이미지/영상 파일이 넘어가고
+     (링크가 아님), 준비 중에는 `준비 중…` 이 보이며, 공유 창을 닫은 AbortError 는 조용히 무시,
+     파일 공유를 못 하는 브라우저에서는 안내 토스트. 390·360px 에서 `.vnav` 네 버튼이 한 줄에 안 겹침
+  8. 콘솔 오류 0건
 
     python3 tests/gallery-viewer-test.py        # 모바일 390×844
 """
@@ -198,6 +201,94 @@ def open_gallery(page, link="", family=False, share=False):
     page.wait_for_timeout(300)
 
 
+SHARE_MOCK = """
+  window.__shareCalls = [];
+  window.__canShareCalls = [];
+  window.__shareFail = false;
+  window.__noFileSupport = false;
+  try {
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: function (data) {
+      var files = (data && data.files) || [];
+      var ok = !window.__noFileSupport && files.length > 0;
+      window.__canShareCalls.push({ ok: ok, files: Array.prototype.map.call(files, function (f) {
+        return { name: f.name, type: f.type, size: f.size, isFile: f instanceof File }; }) });
+      return ok;
+    }});
+    Object.defineProperty(navigator, 'share', { configurable: true, value: function (data) {
+      var files = (data && data.files) || [];
+      window.__shareCalls.push({ files: Array.prototype.map.call(files, function (f) {
+        return { name: f.name, type: f.type, size: f.size, isFile: f instanceof File }; }),
+        url: (data && data.url) || '', title: (data && data.title) || '' });
+      if (window.__shareFail) return Promise.reject(new DOMException('Share canceled', 'AbortError'));
+      return new Promise(function (r) { setTimeout(r, 250); });
+    }});
+    window.__shareMockReady = !!(navigator.canShare && navigator.share);
+  } catch (e) { window.__mockErr = String(e); }
+  /* 공유 준비(fetch) 시간을 일부로 늦춰 `준비 중…` 상태를 화면에서도 잡을 수 있게 (한 번만) */
+  window.__delayShareFetch = 0;
+  var _fetch = window.fetch.bind(window);
+  window.fetch = function () {
+    var self = this, args = arguments, d = window.__delayShareFetch;
+    window.__delayShareFetch = 0;
+    var p = _fetch.apply(self, args);
+    if (!d) return p;
+    return new Promise(function (res, rej) { setTimeout(function () { p.then(res, rej); }, d); });
+  };
+"""
+
+
+def install_share_mock(page):
+    page.add_init_script(script=SHARE_MOCK)
+
+def vnav_layout(page):
+    return page.evaluate("""() => {
+      const nav = document.querySelector('#layer .viewer .vnav');
+      if (!nav) return {ok: false};
+      const kids = Array.from(nav.children);
+      const r = nav.getBoundingClientRect();
+      const boxes = kids.map(k => { const b = k.getBoundingClientRect();
+        return { t: (k.textContent || '').trim(), act: k.dataset.act || '', tag: k.tagName,
+                 x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height),
+                 right: Math.round(b.right), bottom: Math.round(b.bottom) }; });
+      let overlap = false;
+      for (let i = 1; i < boxes.length; i++) if (boxes[i].x < boxes[i - 1].right - 1) overlap = true;
+      const share = nav.querySelector('[data-act="gal:share"]');
+      return { ok: true, vw: window.innerWidth, navX: Math.round(r.x), navW: Math.round(r.width),
+               navH: Math.round(r.height), rows: new Set(boxes.map(b => b.y)).size,
+               overflowLeft: boxes.some(b => b.x < -1), overflowRight: boxes.some(b => b.right > window.innerWidth + 1),
+               overlap: overlap, texts: boxes.map(b => b.t), acts: boxes.map(b => b.act),
+               shareFont: share ? getComputedStyle(share).fontSize : '' };
+    }""")
+
+
+def watch_share_btn(page):
+    """공유 버튼 글자가 바뀌는 순간을 모아 둡니다 (준비 중… 확인용)."""
+    page.evaluate("""() => {
+      window.__shareLabels = [];
+      const btn = document.querySelector('#layer .vnav [data-act="gal:share"]');
+      if (!btn) return;
+      window.__shareLabels.push({ text: btn.textContent.trim(), disabled: btn.disabled });
+      new MutationObserver(() => window.__shareLabels.push({ text: btn.textContent.trim(), disabled: btn.disabled }))
+        .observe(btn, { childList: true, characterData: true, subtree: true, attributes: true });
+    }""")
+
+
+def share_state(page):
+    return page.evaluate("""() => {
+      const btn = document.querySelector('#layer .vnav [data-act="gal:share"]');
+      return { calls: window.__shareCalls || [], canShare: window.__canShareCalls || [],
+               labels: window.__shareLabels || [], btn: btn ? { text: btn.textContent.trim(), disabled: btn.disabled,
+               busy: btn.classList.contains('busy') } : null, toast: (document.querySelector('#toasts .toast') || {}).textContent || '' };
+    }""")
+
+
+def click_share(page, wait_ms=700):
+    watch_share_btn(page)
+    page.click('#layer .vnav [data-act="gal:share"]')
+    page.wait_for_timeout(wait_ms)
+    return share_state(page)
+
+
 def new_ctx(browser):
     return browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True,
                                user_agent=("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
@@ -243,6 +334,7 @@ def run(pw, out):
     page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
     page.on("dialog", lambda d: d.accept())
     page.route("**/r2mock.workers.dev/**", route_handler)
+    install_share_mock(page)
     seed_page(page)
     open_gallery(page)
 
@@ -280,6 +372,40 @@ def run(pw, out):
     page.wait_for_timeout(450)
     out["열림"] = viewer_state(page)
     page.screenshot(path=os.path.join(SHOTS, "gallery-03-viewer-1.png"))
+
+    # ③-1 하단 `📤 공유` — 390px 한 줄 배치
+    out["하단 레이아웃 390"] = vnav_layout(page)
+
+    # ③-2 공유 — 실제 사진 File 이 files 배열로 넘어가고, 준비 중 표시가 보이며, 끝나면 버튼이 되돌아옴
+    watch_share_btn(page)
+    page.evaluate("() => { window.__delayShareFetch = 700; document.getElementById('toasts').innerHTML = ''; }")
+    page.click('#layer .vnav [data-act="gal:share"]')
+    page.wait_for_timeout(180)
+    out["공유 중 스크린샷 글자"] = page.evaluate("() => (document.querySelector('#layer .vnav [data-act=\"gal:share\"]') || {}).textContent")
+    page.screenshot(path=os.path.join(SHOTS, "gallery-share-viewer.png"))
+    for _ in range(40):
+        if page.evaluate("() => (window.__shareCalls || []).length > 0"):
+            break
+        page.wait_for_timeout(100)
+    page.wait_for_timeout(600)
+    out["공유"] = share_state(page)
+
+    # ③-3 공유 창을 닫은 경우(AbortError) — 조용히 무시
+    page.evaluate("() => { window.__shareFail = true; document.getElementById('toasts').innerHTML = ''; }")
+    out["공유 취소"] = click_share(page, wait_ms=800)
+
+    # ③-4 파일 공유를 못 하는 브라우저 — 안내 토스트 + share() 호출 없음
+    page.evaluate("() => { window.__shareFail = false; window.__noFileSupport = true;"
+                  "document.getElementById('toasts').innerHTML = ''; }")
+    out["파일공유 미지원"] = click_share(page, wait_ms=700)
+    page.evaluate("() => { window.__noFileSupport = false; document.getElementById('toasts').innerHTML = ''; }")
+
+    # ③-5 360px 폭에서도 한 줄
+    page.set_viewport_size({"width": 360, "height": 800})
+    page.wait_for_timeout(150)
+    out["하단 레이아웃 360"] = vnav_layout(page)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(150)
 
     swipe_mouse(page, 320, 120)
     out["마우스 드래그 왼쪽"] = viewer_state(page)
@@ -331,11 +457,13 @@ def run(pw, out):
       overflow: document.body.style.overflow, hasModal: document.body.classList.contains('has-modal')})""")
     page.screenshot(path=os.path.join(SHOTS, "gallery-07-grid-after-viewer-add.png"))
 
-    # ⑧ 동영상 장에서 ‹ 로 이전
+    # ⑦-1 동영상 공유 — 실제 동영상 File
     page.click(".grid3 .ph >> nth=2")
     page.wait_for_selector("#layer .viewer", timeout=4000)
     page.wait_for_timeout(400)
     out["동영상 열림"] = viewer_state(page)
+    out["동영상 공유"] = click_share(page, wait_ms=900)
+    page.screenshot(path=os.path.join(SHOTS, "gallery-share-video.png"))
     page.click("#layer .vsw.prev")
     page.wait_for_timeout(450)
     out["동영상에서 ‹"] = viewer_state(page)
@@ -365,6 +493,7 @@ def run(pw, out):
     page2.on("console", lambda m: errors2.append(m.text) if m.type == "error" else None)
     page2.on("pageerror", lambda e: errors2.append("pageerror: " + str(e)))
     page2.route("**/r2mock.workers.dev/**", route_handler)
+    install_share_mock(page2)
     seed_page(page2, with_state=False)
     open_gallery(page2, family=True, link=BASE + "?family=" + "A" * 22 + "&w=" + W)
     out["가족 화면"] = page2.evaluate("""() => {
@@ -378,6 +507,8 @@ def run(pw, out):
     page2.wait_for_selector("#layer .viewer", timeout=4000)
     page2.wait_for_timeout(450)
     out["가족 뷰어"] = viewer_state(page2)
+    out["가족 하단 레이아웃"] = vnav_layout(page2)
+    out["가족 공유"] = click_share(page2, wait_ms=900)
     page2.screenshot(path=os.path.join(SHOTS, "gallery-08-family-viewer.png"))
     page2.click("#layer .vsw.next")
     page2.wait_for_timeout(400)
@@ -404,6 +535,7 @@ def run(pw, out):
     page3.on("console", lambda m: errors3.append(m.text) if m.type == "error" else None)
     page3.on("pageerror", lambda e: errors3.append("pageerror: " + str(e)))
     page3.route("**/r2mock.workers.dev/**", route_handler)
+    install_share_mock(page3)
     seed_page(page3, with_state=False)
     page3.goto(BASE + "?share=" + "B" * 22 + "&w=" + W, wait_until="networkidle")
     page3.wait_for_selector('[data-act="tab:set"][data-tab="gallery"]', timeout=8000)
@@ -414,12 +546,57 @@ def run(pw, out):
     page3.wait_for_selector("#layer .viewer", timeout=4000)
     page3.wait_for_timeout(400)
     out["공유 뷰어"] = viewer_state(page3)
+    out["공유 링크 공유 버튼"] = click_share(page3, wait_ms=800)
     page3.click("#layer .vsw.next")
     page3.wait_for_timeout(400)
     out["공유 뷰어 다음"] = viewer_state(page3)
     out["공유 콘솔 오류"] = list(errors3)
     ctx3.close()
     browser.close()
+
+
+def share_checks(out):
+    """공유 버튼 — 실제 File 이 files 로 넘어갔는지 · 준비 중 표시 · AbortError 무시 · 미지원 안내 · 한 줄 배치."""
+    sh = out["공유"]
+    first = (sh["calls"] or [{}])[-1]
+    f0 = (first.get("files") or [{}])[0]
+    cancel = out["공유 취소"]
+    nosup = out["파일공유 미지원"]
+    vid = out["동영상 공유"]
+    vf0 = ((vid["calls"] or [{}])[-1].get("files") or [{}])[0]
+    fam = out["가족 공유"]
+    ff0 = ((fam["calls"] or [{}])[-1].get("files") or [{}])[0]
+    shr = out["공유 링크 공유 버튼"]
+    sf0 = ((shr["calls"] or [{}])[-1].get("files") or [{}])[0]
+    L39, L36, LF = out["하단 레이아웃 390"], out["하단 레이아웃 360"], out["가족 하단 레이아웃"]
+    one_row = lambda L: (L["ok"] and L["rows"] == 1 and not L["overlap"] and not L["overflowLeft"]
+                         and not L["overflowRight"] and L["navH"] <= 50)
+
+    def good_file(f, name, typ):
+        return (f.get("isFile") is True and f.get("name") == name
+                and f.get("type") == typ and (f.get("size") or 0) > 0)
+
+    return {
+        "뷰어 하단 버튼 4개 순서(이전·공유·원본 열기·다음)": L39["texts"] == ["← 이전", "📤 공유", "원본 열기", "다음 →"]
+            and L39["acts"] == ["gal:prev", "gal:share", "", "gal:next"],
+        "390px 한 줄 · 안 겸침 · 화면 밖으로 안 넘침": one_row(L39),
+        "360px 한 줄 · 안 겸침": one_row(L36),
+        "가족 화면 하단도 한 줄": one_row(LF),
+        "공유 버튼 → navigator.share 1회 · 실제 이미지 File": len(sh["calls"]) == 1 and good_file(f0, "photo1.svg", "image/svg+xml"),
+        "공유는 링크가 아니라 files 로만": first.get("url") == "" and len(first.get("files") or []) == 1,
+        "canShare({files}) 를 먼저 확인": len(sh["canShare"]) >= 1 and sh["canShare"][-1]["ok"] is True
+            and (sh["canShare"][-1]["files"] or [{}])[0].get("name") == "photo1.svg",
+        "준비 중… 표시 후 버튼 원래대로": any(x["text"] == "준비 중…" and x["disabled"] for x in sh["labels"])
+            and sh["btn"]["text"] == "📤 공유" and sh["btn"]["disabled"] is False and sh["btn"]["busy"] is False,
+        "공유 중 스크린샷에 준비 중…": "준비" in (out["공유 중 스크린샷 글자"] or ""),
+        "공유 창 닫음(AbortError)은 조용히": cancel["btn"]["text"] == "📤 공유" and not cancel["btn"]["disabled"]
+            and "공유하지 못했습니다" not in (cancel["toast"] or ""),
+        "파일공유 미지원 → 안내 토스트 · share() 호출 없이": nosup["toast"].find("파일 공유를 지원하지 않아") >= 0
+            and len(nosup["calls"]) == len(cancel["calls"]) and nosup["btn"]["text"] == "📤 공유",
+        "동영상 공유 → 실제 동영상 File": good_file(vf0, "clip3.mp4", "video/mp4"),
+        "가족 화면 공유 → 이미지 File": good_file(ff0, "photo1.svg", "image/svg+xml"),
+        "공유 링크(?share=) 공유 → 이미지 File": good_file(sf0, "photo1.svg", "image/svg+xml"),
+    }
 
 
 def main():
@@ -476,6 +653,7 @@ def main():
             and out["공유 뷰어"]["addAct"] == "gal:pick",
         "콘솔 오류 0": not out["모바일 콘솔 오류"] and not out["가족 콘솔 오류"] and not out["공유 콘솔 오류"],
     }
+    checks.update(share_checks(out))
     print("\n--- checks ---")
     for k, v in checks.items():
         print(("PASS  " if v else "FAIL  ") + k)

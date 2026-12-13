@@ -612,10 +612,18 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .viewer .vsw.prev{ left:6px; }
 .viewer .vsw.next{ right:6px; }
 .viewer .vsw:disabled{ opacity:0; pointer-events:none; }
-.viewer .vnav{ display:flex; justify-content:space-between; align-items:center; gap:8px; padding:0 12px calc(14px + env(safe-area-inset-bottom, 0px)); }
-.viewer .vnav button{ color:#fff; padding:9px 16px; border-radius:11px; background:rgba(255,255,255,.12); font-weight:700; font-size:13px; }
+/* 하단 버튼 4개(← 이전 · 📤 공유 · 원본 열기 · 다음 →)가 390px 폭에서 줄바꿈 없이 한 줄에 들어가게 */
+.viewer .vnav{ display:flex; justify-content:space-between; align-items:center; gap:6px; padding:0 10px calc(14px + env(safe-area-inset-bottom, 0px)); flex-wrap:nowrap; }
+.viewer .vnav > *{ flex:0 0 auto; white-space:nowrap; }
+.viewer .vnav button{ color:#fff; padding:9px 11px; border-radius:11px; background:rgba(255,255,255,.12); font-weight:700; font-size:12.5px; }
 .viewer .vnav button:disabled{ opacity:.25; }
-.viewer .vnav .vopen{ color:#fff; text-decoration:none; padding:9px 14px; border-radius:11px; background:rgba(255,255,255,.12); font-weight:700; font-size:13px; white-space:nowrap; }
+.viewer .vnav .vshare{ background:rgba(56,189,248,.22); color:#e0f2fe; font-weight:800; }
+.viewer .vnav .vshare.busy{ opacity:.55; }
+.viewer .vnav .vopen{ color:#fff; text-decoration:none; padding:9px 11px; border-radius:11px; background:rgba(255,255,255,.12); font-weight:700; font-size:12.5px; white-space:nowrap; }
+@media (max-width:365px){
+  .viewer .vnav{ gap:4px; padding:0 8px calc(14px + env(safe-area-inset-bottom, 0px)); }
+  .viewer .vnav button, .viewer .vnav .vopen{ padding:9px 8px; font-size:12px; }
+}
 
 /* ---------- modal ---------- */
 .mask{
