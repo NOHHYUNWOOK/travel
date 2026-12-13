@@ -1,4 +1,4 @@
-"""여행 앱 갤러리 — 바로 다중 선택 · 좌우 슬라이드 뷰어 · 뷰어 안 사진 추가 · 공유 버튼 검증.
+"""여행 앱 갤러리 — 바로 다중 선택 · 장소별 패널 · 댓글 · 좌우 슬라이드 뷰어 · 공유 버튼 검증.
 
 확인하는 것
   1. `＋ 사진 추가` 버튼이 `#galFile`(accept=image/*, multiple)을 바로 열고, 🎬 보조 버튼은 `#galVideo`(video/*)를 염
@@ -9,8 +9,14 @@
   6. 가족 공유(?family=)·공유(?share+) 화면에서도 같은 버튼·스와이프·뷰어 추가가 동작하고 삭제만 숨김
   7. 뷰어 하단 `📤 공유` — 누르면 `navigator.share({ files: [File] })` 로 실제 이미지/영상 파일이 넘어가고
      (링크가 아님), 준비 중에는 `준비 중…` 이 보이며, 공유 창을 닫은 AbortError 는 조용히 무시,
-     파일 공유를 못 하는 브라우저에서는 안내 토스트. 390·360px 에서 `.vnav` 네 버튼이 한 줄에 안 겹침
-  8. 콘솔 오류 0건
+     파일 공유를 못 하는 브라우저에서는 안내 토스트. 390·360px 에서 `.vnav` 다섯 버튼이 한 줄에 안 겹침
+  8. 📍 장소별 사진 패널 분리(📍 하이원 리조트 · 1장 / 📍 제천휴게소 / 📍 위치 미분류)와 비어 있는 장소 패널(customPlaces)
+  9. 관리자만: 사진 장소 지정(뷰어 📍) · 패널 제목 수정(✏️) · 패널 추가(＋ 장소) · 패널 삭제(🗑, 사진은 위치 미분류로)
+     — 가족·공유 화면에는 이 버튼이 하나도 없고 서버 /meta 도 관리자 토큰 없이는 막힘
+ 10. 사진 원본 EXIF GPS·촬영시각 파싱(단위 검증) 과 올릴 때 lat/lng/place/takenAt 전송·400m 안 장소 재사용
+ 11. 💬 댓글 — 썸네지 💬 N 뱃지, 뷰어 💬 댓글 (N) → 슬라이드업 시트, 아빠/엄마/선우/은우 칩,
+     이름 기억(localStorage), 등록 즉시 목록·카운트 갱신, 가족(?family=)·공유(?share=)에서도 작성
+ 12. 콘솔 오류 0건
 
     python3 tests/gallery-viewer-test.py        # 모바일 390×844
 """
@@ -38,19 +44,105 @@ PNG = base64.b64decode(
 
 TRIP = {"id": "t1", "title": "[테스트] 갤러리 슬라이드", "start": "2026-12-13", "end": "2026-12-14",
         "packExtra": [], "packCheck": {}, "created": 1, "updated": 1,
-        "items": [{"id": "it1", "date": "2026-12-13", "slot": "오전", "kind": "일정", "title": "갤러리 확인",
-                   "memo": "", "moveBy": "", "moveTime": "", "park": "", "parkFee": "", "pack": [], "budget": "", "spend": ""}]}
+        "items": [
+            {"id": "it1", "date": "2026-12-13", "slot": "오전", "kind": "일정", "title": "하이원 리조트",
+             "memo": "", "moveBy": "", "moveTime": "", "park": "", "parkFee": "", "pack": [], "budget": "", "spend": ""},
+            {"id": "it2", "date": "2026-12-13", "slot": "오후", "kind": "이동", "title": "제천휴게소",
+             "memo": "", "moveBy": "", "moveTime": "", "park": "", "parkFee": "", "pack": [], "budget": "", "spend": ""},
+        ]}
 
-BASE_ITEMS = [{"key": "t1/photo1.svg", "name": "photo1.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 1},
-              {"key": "t1/photo2.svg", "name": "photo2.svg", "size": 2400, "type": "image/svg+xml", "uploaded": 2},
-              {"key": "t1/clip3.mp4", "name": "clip3.mp4", "size": 52000, "type": "video/mp4", "uploaded": 3}]
+BASE_ITEMS = [{"key": "t1/photo1.svg", "name": "photo1.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 1,
+               "place": "하이원 리조트", "lat": 37.2204, "lng": 128.8166},
+              {"key": "t1/photo2.svg", "name": "photo2.svg", "size": 2400, "type": "image/svg+xml", "uploaded": 2,
+               "place": "제천휴게소", "lat": 37.1500, "lng": 128.2000},
+              {"key": "t1/clip3.mp4", "name": "clip3.mp4", "size": 52000, "type": "video/mp4", "uploaded": 3,
+               "place": "", "lat": None, "lng": None}]
 COLORS = ["#2563eb", "#dc2626", "#059669"]
 ITEMS = [dict(x) for x in BASE_ITEMS]
+
+# 사진별 장소 오버라이드·댓글·빈 장소 패널 — 서버 meta/<trip>.json 흉내
+META = {"places": {}, "comments": {}, "customPlaces": ["정선 아리랑시장"]}
+UPLOAD_URLS = []
+GEO_CALLS = []
+COMMENT_CALLS = []
+
+
+JPG_1PX = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==")
 
 
 def reset_items():
     del ITEMS[:]
     ITEMS.extend(dict(x) for x in BASE_ITEMS)
+    META["places"].clear()
+    META["comments"].clear()
+    META["customPlaces"][:] = ["정선 아리랑시장"]
+    del UPLOAD_URLS[:]
+    del GEO_CALLS[:]
+    del COMMENT_CALLS[:]
+
+
+def eff_place(it):
+    ov = META["places"].get(it["key"])
+    return (ov.get("place") or "") if ov is not None else str(it.get("place") or "")
+
+
+def merged_items():
+    out = []
+    for it in ITEMS:
+        x = dict(it)
+        ov = META["places"].get(it["key"])
+        if ov is not None:
+            x["place"] = ov.get("place") or ""
+        x["comments"] = [dict(c) for c in META["comments"].get(it["key"], [])]
+        out.append(x)
+    return out
+
+
+def exif_jpeg(lat=37.2204, lng=128.8166, when="2026:12:13 15:04:05"):
+    """GPS·촬영시각이 든 최소 JPEG(APP1 EXIF) — 파서 단위 검증과 업로드 쿼리 확인용."""
+    import struct
+
+    def rat(v):
+        num = int(round(v * 1000))
+        return struct.pack(">II", num, 1000)
+
+    def dms(v):
+        d = int(v)
+        m = int((v - d) * 60)
+        s = (v - d - m / 60) * 3600
+        return struct.pack(">II", d * 1000, 1000) + struct.pack(">II", m * 1000, 1000) + struct.pack(">II", int(round(s * 1000)), 1000)
+
+    tiff = bytearray()
+    tiff += b"MM" + struct.pack(">H", 42) + struct.pack(">I", 8)
+    ifd0_off = 8
+    exif_off = 38
+    gps_off = 76
+    dt_off = 56
+    lat_off = 130
+    lng_off = 154
+    tiff += struct.pack(">H", 2)
+    tiff += struct.pack(">HHI", 0x8769, 4, 1) + struct.pack(">I", exif_off)
+    tiff += struct.pack(">HHI", 0x8825, 4, 1) + struct.pack(">I", gps_off)
+    tiff += struct.pack(">I", 0)
+    assert len(tiff) == exif_off
+    tiff += struct.pack(">H", 1)
+    tiff += struct.pack(">HHI", 0x9003, 2, 20) + struct.pack(">I", dt_off)
+    tiff += struct.pack(">I", 0)
+    tiff += when.encode("ascii") + b"\x00"
+    assert len(tiff) == gps_off
+    tiff += struct.pack(">H", 4)
+    tiff += struct.pack(">HHI", 1, 2, 2) + b"N\x00\x00\x00"
+    tiff += struct.pack(">HHI", 2, 5, 3) + struct.pack(">I", lat_off)
+    tiff += struct.pack(">HHI", 3, 2, 2) + b"E\x00\x00\x00"
+    tiff += struct.pack(">HHI", 4, 5, 3) + struct.pack(">I", lng_off)
+    tiff += struct.pack(">I", 0)
+    assert len(tiff) == lat_off
+    tiff += dms(lat)
+    assert len(tiff) == lng_off
+    tiff += dms(lng)
+    app = b"Exif\x00\x00" + bytes(tiff)
+    return b"\xff\xd8\xff\xe1" + struct.pack(">H", len(app) + 2) + app + JPG_1PX[2:]
 
 
 def svg(n):
@@ -74,21 +166,89 @@ def serve():
 
 def route_handler(route):
     url = route.request.url
+    method = route.request.method
     headers = {"Access-Control-Allow-Origin": "*", "Content-Type": "application/json; charset=utf-8"}
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
     if "/upload" in url:
         time.sleep(0.4)                      # 진행 표시(`올리는 중… n / 3`)를 눈으로 잡기 위해 조금 늦춤
-        name = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("name", ["up.png"])[0]
+        name = q.get("name", ["up.png"])[0]
+        place = q.get("place", [""])[0]
+        lat = q.get("lat", [None])[0]
+        lng = q.get("lng", [None])[0]
+        UPLOAD_URLS.append(url)
         ITEMS.append({"key": "t1/" + name, "name": name, "size": 900, "type": "image/png",
-                      "uploaded": int(time.time() * 1000)})
+                      "uploaded": int(time.time() * 1000), "place": place,
+                      "lat": float(lat) if lat else None, "lng": float(lng) if lng else None})
         route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True, "key": "t1/" + name}))
         return
-    if "/object" in url and route.request.method == "DELETE":
-        key = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("key", [""])[0]
+    if "/object" in url and method == "DELETE":
+        key = q.get("key", [""])[0]
         ITEMS[:] = [x for x in ITEMS if x["key"] != key]
         route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True}))
         return
+    # 📍 /meta — 장소 지정·이름 변경·패널 추가/삭제 (관리자만)
+    if "/meta" in url and method == "POST":
+        try:
+            body = json.loads(route.request.post_data or "{}")
+        except Exception:
+            body = {}
+        keys = []
+        if "addPlace" in body:
+            name = str(body["addPlace"])
+            if name not in META["customPlaces"]:
+                META["customPlaces"].append(name)
+        elif "removePlace" in body or "oldPlace" in body:
+            name = str(body.get("removePlace") or body.get("oldPlace"))
+            keys = [k for k in body.get("keys", []) if isinstance(k, str)]
+            if not keys:
+                keys = [it["key"] for it in ITEMS if eff_place(it) == name]
+            if "removePlace" in body:
+                for k in keys:
+                    META["places"][k] = {"place": ""}
+                META["customPlaces"] = [n for n in META["customPlaces"] if n != name]
+            else:
+                new = str(body.get("newPlace") or body.get("place") or "")
+                for k in keys:
+                    META["places"][k] = {"place": new}
+                META["customPlaces"] = [new if n == name else n for n in META["customPlaces"]]
+        else:
+            keys = [k for k in (body.get("keys") or ([body["key"]] if body.get("key") else []))]
+            place = str(body.get("place") or "")
+            for k in keys:
+                META["places"][k] = {"place": place}
+        route.fulfill(status=200, headers=headers, body=json.dumps(
+            {"ok": True, "keys": keys, "customPlaces": META["customPlaces"]}))
+        return
+    # 💬 /comment — 앱·가족·공유 모두 작성 가능 (삭제는 관리자)
+    if "/comment" in url and method == "POST":
+        try:
+            body = json.loads(route.request.post_data or "{}")
+        except Exception:
+            body = {}
+        COMMENT_CALLS.append(url)
+        key = str(body.get("key") or "")
+        lst = META["comments"].setdefault(key, [])
+        rec = {"id": "c%d" % (len(lst) + 1) + str(int(time.time() * 1000))[-4:],
+               "author": str(body.get("author") or "가족"), "text": str(body.get("text") or ""),
+               "createdAt": int(time.time() * 1000)}
+        lst.append(rec)
+        route.fulfill(status=200, headers=headers, body=json.dumps(
+            {"ok": True, "comment": rec, "comments": lst}, ensure_ascii=False))
+        return
+    if "/comment" in url and method == "DELETE":
+        key = q.get("key", [""])[0]
+        cid = q.get("id", [""])[0]
+        lst = [c for c in META["comments"].get(key, []) if c["id"] != cid]
+        if lst:
+            META["comments"][key] = lst
+        else:
+            META["comments"].pop(key, None)
+        route.fulfill(status=200, headers=headers, body=json.dumps(
+            {"ok": True, "comments": lst}, ensure_ascii=False))
+        return
     if url.rstrip("/").endswith("/list") or "/list?" in url:
-        route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True, "items": ITEMS}))
+        route.fulfill(status=200, headers=headers, body=json.dumps(
+            {"ok": True, "items": merged_items(), "customPlaces": META["customPlaces"]}, ensure_ascii=False))
         return
     if "/file/" in url:
         name = url.split("/file/")[-1].split("?")[0]
@@ -112,6 +272,15 @@ def route_handler(route):
             {"ok": True, "trips": [TRIP], "updatedAt": 1, "packingUpdatedAt": 1}))
         return
     route.fulfill(status=404, headers=headers, body="{}")
+
+
+def geo_handler(route):
+    """Nominatim 역지오코딩 흉내 — 네트워크 없이 장소 이름을 돌려줍니다."""
+    GEO_CALLS.append(route.request.url)
+    body = {"name": "", "display_name": "대한민국 강원특별자치도 정선군",
+            "address": {"tourism": "정선 아리랑시장", "city": "정선군"}}
+    route.fulfill(status=200, headers={"Access-Control-Allow-Origin": "*", "Content-Type": "application/json"},
+                  body=json.dumps(body, ensure_ascii=False))
 
 
 def seed_page(page, with_state=True):
@@ -155,6 +324,12 @@ def viewer_state(page):
         addAct: add ? add.dataset.act : null,
         vstat: (v.querySelector('.vstat') || {}).textContent,
         delDisplay: (v.querySelector('.vdel') || {}).style.display,
+        placeDisplay: (v.querySelector('.vplace') || {}).style.display,
+        cmt: (v.querySelector('.vcmt') || {}).textContent ? v.querySelector('.vcmt').textContent.trim() : '',
+        cmtHas: v.querySelector('.vcmt') ? v.querySelector('.vcmt').classList.contains('has') : false,
+        prevText: (v.querySelector('.cprev') || {}).innerText || '',
+        prevShown: v.querySelector('.cprev') ? getComputedStyle(v.querySelector('.cprev')).display !== 'none' : false,
+        sheet: !!v.querySelector('.csheet'),
         bodyOverflow: document.body.style.overflow,
         touchAction: getComputedStyle(v.querySelector('.vbody')).touchAction,
         grid: document.querySelectorAll('.grid3 .ph').length,
@@ -261,6 +436,40 @@ def vnav_layout(page):
     }""")
 
 
+def panels(page):
+    return page.evaluate("""() => Array.from(document.querySelectorAll('.galpanel')).map(s => ({
+      place: s.dataset.place,
+      head: (s.querySelector('.ghead') || {}).innerText ? s.querySelector('.ghead').innerText.replace(/\s+/g, ' ').trim() : '',
+      count: s.querySelectorAll('.ph').length,
+      empty: s.classList.contains('isempty'),
+      edit: !!s.querySelector('[data-act="gal:rename"]'),
+      del: !!s.querySelector('[data-act="gal:rmplace"]'),
+      badges: Array.from(s.querySelectorAll('.cbdg')).map(b => b.textContent.trim()),
+    }))""")
+
+
+def comment_state(page):
+    return page.evaluate("""() => {
+      const s = document.querySelector('#layer .viewer .csheet');
+      const btn = document.querySelector('#layer .vnav .vcmt');
+      return {
+        open: !!s, count: s ? s.querySelectorAll('.citem').length : 0,
+        head: s && s.querySelector('.cshead') ? s.querySelector('.cshead').innerText.replace(/\s+/g, ' ').trim() : '',
+        chips: s ? Array.from(s.querySelectorAll('[data-act="gal:cwho"]')).map(b => b.textContent.trim()) : [],
+        items: s ? Array.from(s.querySelectorAll('.citem')).map(c => c.innerText.replace(/\s+/g, ' ').trim()) : [],
+        author: s && s.querySelector('.csauthor') ? s.querySelector('.csauthor').value : '',
+        cbtn: btn ? btn.textContent.trim() : '',
+        prev: (document.querySelector('#layer .viewer .cprev') || {}).innerText || '',
+        hasPlace: !!(s && s.querySelector('.cplace')),
+      };
+    }""")
+
+
+def layer_input(page, sel, text):
+    page.fill(sel, text)
+    page.wait_for_timeout(80)
+
+
 def watch_share_btn(page):
     """공유 버튼 글자가 바뀌는 순간을 모아 둡니다 (준비 중… 확인용)."""
     page.evaluate("""() => {
@@ -334,6 +543,7 @@ def run(pw, out):
     page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
     page.on("dialog", lambda d: d.accept())
     page.route("**/r2mock.workers.dev/**", route_handler)
+    page.route("**/nominatim.openstreetmap.org/**", geo_handler)
     install_share_mock(page)
     seed_page(page)
     open_gallery(page)
@@ -345,8 +555,10 @@ def run(pw, out):
         videoAccept: g && g.getAttribute('accept'), videoMultiple: !!(g && g.multiple),
         toolbar: Array.from(document.querySelectorAll('.toolbar .btn')).map(b => b.textContent.trim()),
         grid: document.querySelectorAll('.grid3 .ph').length,
+        addPlace: !!document.querySelector('.toolbar [data-act="gal:addplace"]'),
       };
     }""")
+    out["장소 패널 초기"] = panels(page)
     page.screenshot(path=os.path.join(SHOTS, "gallery-01-grid.png"))
 
     # ① 버튼 → 어떤 input 이 열리는지
@@ -372,6 +584,33 @@ def run(pw, out):
     page.wait_for_timeout(450)
     out["열림"] = viewer_state(page)
     page.screenshot(path=os.path.join(SHOTS, "gallery-03-viewer-1.png"))
+
+    # ③-0 💬 댓글 — 시트 열기 → 아빠 칩 → 등록 → 목록·카운트·미리보기 갱신
+    page.click('#layer .vnav [data-act="gal:comments"]')
+    page.wait_for_timeout(280)
+    out["댓글 시트 열기"] = comment_state(page)
+    page.screenshot(path=os.path.join(SHOTS, "gallery-comments-empty.png"))
+    page.click('#layer .csheet [data-act="gal:cwho"][data-who="아빠"]')
+    out["이름 칩"] = comment_state(page)["author"]
+    page.fill('#layer .csheet .cstext', '여기 뷰 좋다!')
+    page.click('#layer .csheet [data-act="gal:csend"]')
+    page.wait_for_timeout(700)
+    out["댓글 등록"] = comment_state(page)
+    out["댓글 저장된 이름"] = page.evaluate("() => localStorage.getItem('travel.gal.author')")
+    out["댓글 뷰어 상태"] = viewer_state(page)
+    page.screenshot(path=os.path.join(SHOTS, "gallery-comments-posted.png"))
+    page.click('#layer .csheet [data-act="gal:cclose"]')
+    page.wait_for_timeout(220)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(350)
+    out["댓글 뱃지(목록)"] = page.evaluate("""() => {
+      const ph = document.querySelector('.ph[data-id="t1/photo1.svg"]');
+      return { badge: ph && ph.querySelector('.cbdg') ? ph.querySelector('.cbdg').textContent.trim() : '',
+               panels: Array.from(document.querySelectorAll('.galpanel')).map(s => s.dataset.place) };
+    }""")
+    page.click(".grid3 .ph")
+    page.wait_for_selector("#layer .viewer", timeout=4000)
+    page.wait_for_timeout(350)
 
     # ③-1 하단 `📤 공유` — 390px 한 줄 배치
     out["하단 레이아웃 390"] = vnav_layout(page)
@@ -482,6 +721,98 @@ def run(pw, out):
     page.keyboard.press("Escape")
     page.wait_for_timeout(200)
 
+    # ── 📍 장소 패널 관리 (관리자) ────────────────
+    out["삭제 뒤 패널"] = panels(page)
+
+    # ⑩ 패널 제목 수정 — ✏️ 이름 수정
+    page.click('.galpanel[data-place="제천휴게소"] [data-act="gal:rename"]')
+    page.wait_for_selector('#layer .psheet', timeout=3000)
+    out["이름 수정 시트"] = page.evaluate("""() => ({ open: !!document.querySelector('#layer .psheet'),
+      text: (document.querySelector('#layer .psheet') || {}).innerText || '' })""")
+    page.screenshot(path=os.path.join(SHOTS, "gallery-place-rename.png"))
+    page.fill('#layer .psheet .cplace', '제천휴게소(점심)')
+    page.click('#layer .psheet [data-act="gal:rsave"]')
+    page.wait_for_timeout(800)
+    out["이름 수정 뒤"] = {"panels": panels(page), "meta": {k: dict(v) for k, v in META["places"].items()}}
+    page.screenshot(path=os.path.join(SHOTS, "gallery-place-renamed.png"))
+
+    # ⑪ 패널 추가 — 사진이 없어도 ＋ 장소
+    page.click('.toolbar [data-act="gal:addplace"]')
+    page.wait_for_selector('#layer .psheet', timeout=3000)
+    page.fill('#layer .psheet .cplace', '평창 휴게소')
+    page.click('#layer .psheet [data-act="gal:addsave"]')
+    page.wait_for_timeout(800)
+    out["패널 추가 뒤"] = {"panels": panels(page), "custom": list(META["customPlaces"])}
+    page.screenshot(path=os.path.join(SHOTS, "gallery-place-added.png"))
+
+    # ⑫ 사진 장소 이동 — 위치 미분류 사진을 뷰어 📍 로 「평창 휴게소」에
+    first_unclass = page.evaluate("""() => { const s = document.querySelector('.galpanel[data-place="위치 미분류"]');
+      const ph = s && s.querySelector('.ph'); return { id: ph ? ph.dataset.id : '', total: s ? s.querySelectorAll('.ph').length : 0 }; }""")
+    page.click('.galpanel[data-place="위치 미분류"] .ph')
+    page.wait_for_selector("#layer .viewer", timeout=4000)
+    page.wait_for_timeout(320)
+    page.click('#layer .vplace')
+    page.wait_for_timeout(300)
+    out["장소 시트"] = page.evaluate("""() => { const s = document.querySelector('#layer .viewer .csheet');
+      return { open: !!s, chips: s ? Array.from(s.querySelectorAll('[data-act="gal:pset"]')).map(b => b.dataset.place) : [],
+               input: s && s.querySelector('.cplace') ? s.querySelector('.cplace').value : '',
+               head: s ? s.querySelector('.cshead').innerText.replace(/\s+/g, ' ').trim() : '' }; }""")
+    page.screenshot(path=os.path.join(SHOTS, "gallery-place-picker.png"))
+    page.click('#layer .csheet [data-act="gal:pset"][data-place="평창 휴게소"]')
+    page.wait_for_timeout(800)
+    out["장소 이동 뒤"] = {"panels": panels(page), "meta": {k: dict(v) for k, v in META["places"].items()},
+                       "state": viewer_state(page), "first": first_unclass}
+    page.screenshot(path=os.path.join(SHOTS, "gallery-place-moved.png"))
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(250)
+
+    # ⑬ 패널 삭제 — 사진은 지우지 않고 위치 미분류로
+    unclass_before = page.evaluate("""() => { const s = document.querySelector('.galpanel[data-place="위치 미분류"]');
+      return s ? s.querySelectorAll('.ph').length : 0; }""")
+    grid_before = page.evaluate("() => document.querySelectorAll('.grid3 .ph').length")
+    page.click('.galpanel[data-place="평창 휴게소"] [data-act="gal:rmplace"]')
+    page.wait_for_timeout(900)
+    out["패널 삭제 뒤"] = {"panels": panels(page), "unclass_before": unclass_before, "grid_before": grid_before,
+                       "grid": page.evaluate("() => document.querySelectorAll('.grid3 .ph').length")}
+    page.screenshot(path=os.path.join(SHOTS, "gallery-place-removed.png"))
+
+    # ⑭ EXIF GPS·촬영시각 파싱 (단위 검증)
+    b64 = base64.b64encode(exif_jpeg()).decode()
+    out["EXIF 파싱"] = page.evaluate("""(b64) => {
+      const bin = atob(b64); const u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      return window.TravelGallery.exif(u.buffer);
+    }""", b64)
+
+    # ⑮ EXIF 가 든 사진 업로드 — 400m 안 장소 재사용 + lat/lng/place/takenAt 전송
+    tmpj = os.path.join(tempfile.mkdtemp(), "hiwon-gps.jpg")
+    with open(tmpj, "wb") as f:
+        f.write(exif_jpeg(37.1500, 128.2000))
+    geo_before = len(GEO_CALLS)
+    page.set_input_files("#galFile", [tmpj])
+    for _ in range(90):
+        if "1개 올렸습니다" in toast_text(page):
+            break
+        page.wait_for_timeout(120)
+    page.wait_for_timeout(700)
+    out["EXIF 업로드"] = {"url": UPLOAD_URLS[-1] if UPLOAD_URLS else "", "geoNew": len(GEO_CALLS) - geo_before,
+                        "panels": panels(page)}
+    page.screenshot(path=os.path.join(SHOTS, "gallery-exif-upload.png"))
+
+    # ⑯ EXIF 가 먼 곳 → Nominatim 역지오코딩으로 장소 이름
+    tmpj2 = os.path.join(tempfile.mkdtemp(), "far-gps.jpg")
+    with open(tmpj2, "wb") as f:
+        f.write(exif_jpeg(37.5000, 127.0000))
+    geo_before2 = len(GEO_CALLS)
+    page.set_input_files("#galFile", [tmpj2])
+    for _ in range(90):
+        if "1개 올렸습니다" in toast_text(page):
+            break
+        page.wait_for_timeout(120)
+    page.wait_for_timeout(900)
+    out["역지오코딩 업로드"] = {"url": UPLOAD_URLS[-1] if UPLOAD_URLS else "", "geoNew": len(GEO_CALLS) - geo_before2,
+                            "geoCall": GEO_CALLS[-1] if GEO_CALLS else "", "panels": panels(page)}
+
     out["모바일 콘솔 오류"] = list(errors)
     ctx.close()
 
@@ -493,6 +824,7 @@ def run(pw, out):
     page2.on("console", lambda m: errors2.append(m.text) if m.type == "error" else None)
     page2.on("pageerror", lambda e: errors2.append("pageerror: " + str(e)))
     page2.route("**/r2mock.workers.dev/**", route_handler)
+    page2.route("**/nominatim.openstreetmap.org/**", geo_handler)
     install_share_mock(page2)
     seed_page(page2, with_state=False)
     open_gallery(page2, family=True, link=BASE + "?family=" + "A" * 22 + "&w=" + W)
@@ -501,13 +833,31 @@ def run(pw, out):
       return {fileAccept: f && f.getAttribute('accept'), fileMultiple: !!(f && f.multiple),
               videoMultiple: !!(g && g.multiple),
               toolbar: Array.from(document.querySelectorAll('.toolbar .btn')).map(b => b.textContent.trim()),
-              delBtns: document.querySelectorAll('.grid3 .ph .del').length};
+              delBtns: document.querySelectorAll('.grid3 .ph .del').length,
+              addPlace: document.querySelectorAll('[data-act="gal:addplace"]').length,
+              panelEdit: document.querySelectorAll('[data-act="gal:rename"]').length,
+              panelDel: document.querySelectorAll('[data-act="gal:rmplace"]').length};
     }""")
+    out["가족 장소 패널"] = panels(page2)
+    page2.screenshot(path=os.path.join(SHOTS, "gallery-family-panels.png"))
     page2.click(".grid3 .ph")
     page2.wait_for_selector("#layer .viewer", timeout=4000)
     page2.wait_for_timeout(450)
     out["가족 뷰어"] = viewer_state(page2)
     out["가족 하단 레이아웃"] = vnav_layout(page2)
+    # 가족도 댓글은 달 수 있어야 함 (장소 지정·이름 수정 버튼은 없어야 함)
+    page2.click('#layer .vnav [data-act="gal:comments"]')
+    page2.wait_for_timeout(300)
+    out["가족 댓글 시트"] = comment_state(page2)
+    page2.click('#layer .csheet [data-act="gal:cwho"][data-who="선우"]')
+    page2.fill('#layer .csheet .cstext', '선우도 왔어요')
+    page2.click('#layer .csheet [data-act="gal:csend"]')
+    page2.wait_for_timeout(800)
+    out["가족 댓글 등록"] = comment_state(page2)
+    out["가족 댓글 주소"] = COMMENT_CALLS[-1] if COMMENT_CALLS else ""
+    page2.screenshot(path=os.path.join(SHOTS, "gallery-family-comments.png"))
+    page2.click('#layer .csheet [data-act="gal:cclose"]')
+    page2.wait_for_timeout(200)
     out["가족 공유"] = click_share(page2, wait_ms=900)
     page2.screenshot(path=os.path.join(SHOTS, "gallery-08-family-viewer.png"))
     page2.click("#layer .vsw.next")
@@ -535,6 +885,7 @@ def run(pw, out):
     page3.on("console", lambda m: errors3.append(m.text) if m.type == "error" else None)
     page3.on("pageerror", lambda e: errors3.append("pageerror: " + str(e)))
     page3.route("**/r2mock.workers.dev/**", route_handler)
+    page3.route("**/nominatim.openstreetmap.org/**", geo_handler)
     install_share_mock(page3)
     seed_page(page3, with_state=False)
     page3.goto(BASE + "?share=" + "B" * 22 + "&w=" + W, wait_until="networkidle")
@@ -547,6 +898,16 @@ def run(pw, out):
     page3.wait_for_timeout(400)
     out["공유 뷰어"] = viewer_state(page3)
     out["공유 링크 공유 버튼"] = click_share(page3, wait_ms=800)
+    page3.click('#layer .vnav [data-act="gal:comments"]')
+    page3.wait_for_timeout(300)
+    page3.fill('#layer .csheet .csauthor', '은우')
+    page3.fill('#layer .csheet .cstext', '공유 링크에서도 댓글')
+    page3.click('#layer .csheet [data-act="gal:csend"]')
+    page3.wait_for_timeout(800)
+    out["공유 댓글"] = comment_state(page3)
+    out["공유 댓글 주소"] = COMMENT_CALLS[-1] if COMMENT_CALLS else ""
+    page3.click('#layer .csheet [data-act="gal:cclose"]')
+    page3.wait_for_timeout(200)
     page3.click("#layer .vsw.next")
     page3.wait_for_timeout(400)
     out["공유 뷰어 다음"] = viewer_state(page3)
@@ -577,8 +938,9 @@ def share_checks(out):
                 and f.get("type") == typ and (f.get("size") or 0) > 0)
 
     return {
-        "뷰어 하단 버튼 4개 순서(이전·공유·원본 열기·다음)": L39["texts"] == ["← 이전", "📤 공유", "원본 열기", "다음 →"]
-            and L39["acts"] == ["gal:prev", "gal:share", "", "gal:next"],
+        "뷰어 하단 버튼 5개 순서(이전·댓글·공유·원본·다음)": L39["texts"][:1] == ["← 이전"]
+            and L39["texts"][1].startswith("💬 댓글 (") and L39["texts"][2:] == ["📤 공유", "원본", "다음 →"]
+            and L39["acts"] == ["gal:prev", "gal:comments", "gal:share", "", "gal:next"],
         "390px 한 줄 · 안 겸침 · 화면 밖으로 안 넘침": one_row(L39),
         "360px 한 줄 · 안 겸침": one_row(L36),
         "가족 화면 하단도 한 줄": one_row(LF),
@@ -596,6 +958,91 @@ def share_checks(out):
         "동영상 공유 → 실제 동영상 File": good_file(vf0, "clip3.mp4", "video/mp4"),
         "가족 화면 공유 → 이미지 File": good_file(ff0, "photo1.svg", "image/svg+xml"),
         "공유 링크(?share=) 공유 → 이미지 File": good_file(sf0, "photo1.svg", "image/svg+xml"),
+    }
+
+
+def comment_checks(out):
+    open0 = out["댓글 시트 열기"]
+    posted = out["댓글 등록"]
+    vs = out["댓글 뷰어 상태"]
+    badge = out["댓글 뱃지(목록)"]
+    fam = out["가족 댓글 시트"]
+    fam_after = out["가족 댓글 등록"]
+    shr = out["공유 댓글"]
+    return {
+        "💬 버튼 → 댓글 시트 열림(목록 0건·칩 4개)": open0["open"] and open0["count"] == 0
+            and open0["chips"] == ["아빠", "엄마", "선우", "은우"] and "댓글" in open0["head"],
+        "칩 누르면 작성자 입력": out["이름 칩"] == "아빠",
+        "댓글 등록 → 목록 1건·카운트·미리보기·이름 기억": posted["count"] == 1 and posted["cbtn"] == "💬 댓글 (1)"
+            and "여기 뷰 좋다!" in " ".join(posted["items"]) and "아빠" in posted["prev"]
+            and out["댓글 저장된 이름"] == "아빠" and vs["cmtHas"] and vs["prevShown"],
+        "등록 즉시 뷰어 카운트·미리보기 갱신": vs["cmt"].startswith("💬 댓글 (1)") and "여기 뷰 좋다!" in vs["prevText"],
+        "썸네일 💬 1 뱃지(목록)": badge["badge"] == "💬 1",
+        "가족 화면 댓글 시트 — 장소 입력 없음·댓글 작성": fam["open"] and not fam["hasPlace"]
+            and fam_after["count"] == 1 and fam_after["cbtn"] == "💬 댓글 (1)"
+            and "선우도 왔어요" in " ".join(fam_after["items"]),
+        "가족 댓글은 /family/.../comment 로": "/family/" in out["가족 댓글 주소"] and "/comment" in out["가족 댓글 주소"],
+        "공유 링크에서도 댓글 작성(/share/) ": shr["count"] == 1 and shr["cbtn"] == "💬 댓글 (1)"
+            and "공유 링크에서도 댓글" in " ".join(shr["items"])
+            and "/share/" in out["공유 댓글 주소"] and "/comment" in out["공유 댓글 주소"],
+    }
+
+
+def place_checks(out):
+    init = out["장소 패널 초기"]
+    names = [p["place"] for p in init]
+    by = {p["place"]: p for p in init}
+    ren = out["이름 수정 뒤"]
+    ren_names = [p["place"] for p in ren["panels"]]
+    add = out["패널 추가 뒤"]
+    add_by = {p["place"]: p for p in add["panels"]}
+    picker = out["장소 시트"]
+    mv = out["장소 이동 뒤"]
+    mv_by = {p["place"]: p for p in mv["panels"]}
+    rm = out["패널 삭제 뒤"]
+    rm_names = [p["place"] for p in rm["panels"]]
+    rm_by = {p["place"]: p for p in rm["panels"]}
+    ex = out["EXIF 파싱"] or {}
+    up = out["EXIF 업로드"]
+    upq = urllib.parse.parse_qs(urllib.parse.urlparse(up["url"]).query)
+    up_by = {p["place"]: p for p in up["panels"]}
+    geo = out["역지오코딩 업로드"]
+    geoq = urllib.parse.parse_qs(urllib.parse.urlparse(geo["url"]).query)
+    geo_by = {p["place"]: p for p in geo["panels"]}
+    fam = out["가족 화면"]
+    famp = {p["place"]: p for p in out["가족 장소 패널"]}
+    return {
+        "장소별 패널 분리 + 빈 장소 패널 + 위치 미분류 맨 뒤": names == ["하이원 리조트", "제천휴게소", "정선 아리랑시장", "위치 미분류"]
+            and [p["count"] for p in init] == [1, 1, 0, 1] and by["정선 아리랑시장"]["empty"]
+            and "📍 하이원 리조트" in by["하이원 리조트"]["head"] and "1장" in by["하이원 리조트"]["head"],
+        "패널에 장소·장수 표시(📍 … · N장)": all(p["head"].startswith("📍 ") for p in init),
+        "관리자만 ✏️·🗑 · 툴바 ＋ 장소": out["입력·버튼"]["addPlace"]
+            and all(by[n]["edit"] and by[n]["del"] for n in ["하이원 리조트", "제천휴게소", "정선 아리랑시장"])
+            and not by["위치 미분류"]["edit"] and not by["위치 미분류"]["del"],
+        "✏️ 패널 이름 수정 → 모든 사진 place 갱신": "장소 이름 수정" in out["이름 수정 시트"]["text"]
+            and "제천휴게소(점심)" in ren_names and "제천휴게소" not in ren_names
+            and ren["meta"]["t1/photo2.svg"]["place"] == "제천휴게소(점심)",
+        "＋ 장소 → 사진 없는 패널이 저장됨": "평창 휴게소" in add_by and add_by["평창 휴게소"]["count"] == 0
+            and add_by["평창 휴게소"]["empty"] and "평창 휴게소" in add["custom"],
+        "뷰어 📍 장소 지정 → 그 패널로 이동": "평창 휴게소" in picker["chips"] and picker["open"]
+            and mv_by["평창 휴게소"]["count"] == 1
+            and mv_by["위치 미분류"]["count"] == mv["first"]["total"] - 1
+            and mv["meta"][mv["first"]["id"]]["place"] == "평창 휴게소",
+        "🗑 패널 삭제 → 사진은 위치 미분류로(안 지움)": "평창 휴게소" not in rm_names
+            and rm_by["위치 미분류"]["count"] == rm["unclass_before"] + 1
+            and rm["grid"] == rm["grid_before"],
+        "가족·공유 화면에는 장소 관리 버튼 없음": fam["addPlace"] == 0 and fam["panelEdit"] == 0
+            and fam["panelDel"] == 0 and not any(p["edit"] or p["del"] for p in out["가족 장소 패널"])
+            and out["가족 뷰어"]["placeDisplay"] == "none" and out["공유 뷰어"]["placeDisplay"] == "none",
+        "가족도 장소별 패널로 보임": "하이원 리조트" in famp and famp["하이원 리조트"]["count"] == 1
+            and famp["위치 미분류"]["count"] == 1,
+        "EXIF GPS·촬영시각 파싱": ex.get("lat") == 37.2204 and ex.get("lng") == 128.8166
+            and ex.get("takenAt") == "2026-12-13T15:04:05",
+        "EXIF 사진 업로드 — lat·lng·place·takenAt 전송": upq.get("lat") == ["37.15"] and upq.get("lng") == ["128.2"]
+            and upq.get("place") == ["제천휴게소(점심)"] and upq.get("takenAt") == ["2026-12-13T15:04:05"],
+        "400m 안 장소 재사용 — 역지오코딩 안 부름": up["geoNew"] == 0 and up_by["제천휴게소(점심)"]["count"] == 2,
+        "먼 곳 GPS → 역지오코딩 장소로 패널": geo["geoNew"] == 1 and geoq.get("place") == ["정선 아리랑시장"]
+            and "lat=37.5" in geo["geoCall"] and "lon=127" in geo["geoCall"] and geo_by["정선 아리랑시장"]["count"] == 1,
     }
 
 
@@ -654,6 +1101,8 @@ def main():
         "콘솔 오류 0": not out["모바일 콘솔 오류"] and not out["가족 콘솔 오류"] and not out["공유 콘솔 오류"],
     }
     checks.update(share_checks(out))
+    checks.update(comment_checks(out))
+    checks.update(place_checks(out))
     print("\n--- checks ---")
     for k, v in checks.items():
         print(("PASS  " if v else "FAIL  ") + k)

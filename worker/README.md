@@ -55,11 +55,14 @@ wrangler secret put ALLOWED_ORIGIN   # https://nohhyunwook.github.io
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/health` | `{ ok:true, bucket:true, auth:true, share:true, family:true }` |
-| GET | `/list?trip=<여행ID>` | `{ ok:true, items:[{key,name,size,type,uploaded}] }` |
-| POST | `/upload?trip=<여행ID>&name=<파일명>` | body=파일 원본, `Content-Type` 그대로 |
+| GET | `/health` | `{ ok:true, bucket:true, auth:true, share:true, family:true, meta:true }` |
+| GET | `/list?trip=<여행ID>` | `{ ok:true, items:[{key,name,size,type,uploaded,place,lat,lng,takenAt,comments}], customPlaces:[] }` |
+| POST | `/upload?trip=<여행ID>&name=<파일명>&lat=&lng=&place=&takenAt=` | body=파일 원본, `Content-Type` 그대로. 위치·장소·촬영시각은 R2 `customMetadata` 에 남습니다 |
 | GET | `/file/<key>?token=<토큰>` | 파일 스트리밍(이미지 `<img>` 용) |
 | DELETE | `/object?key=<key>` | 삭제 |
+| POST | `/meta?trip=<여행ID>` | **관리자 전용** — 장소 지정·패널 관리 (아래 4-2) |
+| POST | `/comment?trip=<여행ID>` | 댓글 `{ key, author, text }` → `{ ok:true, comment, comments:[...] }` |
+| DELETE | `/comment?trip=<여행ID>&key=<사진key>&id=<댓글id>` | 댓글 삭제(관리자) |
 
 ### 가족 공유 링크 — 토큰 없이 `shareId` 만으로 (삭제 불가)
 
@@ -68,8 +71,9 @@ wrangler secret put ALLOWED_ORIGIN   # https://nohhyunwook.github.io
 | POST | `/share/create` | 관리자 | body `{ shareId, tripSnapshot }` → `shares/<shareId>.json` 저장(정산·토큰 제거) |
 | DELETE | `/share/<shareId>` | 관리자 | 공유 회수(링크 즉시 무효) |
 | GET | `/share/<shareId>` | 불필요 | `{ ok:true, tripId, updatedAt, packingUpdatedAt, trip }` |
-| GET | `/share/<shareId>/list` | 불필요 | 그 여행 폴더(`trips/<tripId>/`)의 사진 목록 |
-| POST | `/share/<shareId>/upload?name=<파일명>` | 불필요 | 사진·영상만 그 여행 폴더로 업로드 |
+| GET | `/share/<shareId>/list` | 불필요 | 그 여행 폴더(`trips/<tripId>/`)의 사진 목록 — 장소·댓글 합쳐서 |
+| POST | `/share/<shareId>/upload?name=<파일명>&lat=&lng=&place=&takenAt=` | 불필요 | 사진·영상만 그 여행 폴더로 업로드 |
+| POST | `/share/<shareId>/comment` | 불필요 | 댓글 `{ key, author, text }` (삭제는 관리자만) |
 | POST | `/share/<shareId>/packing` | 불필요 | 가족이 고친 준비물 반영 `{ items:[{id,pack}], packExtra, packCheck }` |
 | GET | `/sharesub/<shareId>/file/<key>` | 불필요 | 파일 — `<key>` 가 `trips/<tripId>/` 로 시작할 때만 |
 
@@ -85,8 +89,9 @@ wrangler secret put ALLOWED_ORIGIN   # https://nohhyunwook.github.io
 | POST | `/family/create` | 관리자 | body `{ familyKey, trips:[...], packingBase }` → `families/<familyKey>.json` 저장(정산·토큰 제거) |
 | DELETE | `/family/<familyKey>` | 관리자 | 가족 공유 끄기(링크 즉시 무효) |
 | GET | `/family/<familyKey>` | 불필요 | `{ ok:true, updatedAt, packingUpdatedAt, trips:[...] }` |
-| GET | `/family/<familyKey>/trip/<tripId>/list` | 불필요 | 그 여행 폴더(`trips/<tripId>/`)의 사진 목록 — 스냅샷에 그 여행이 있을 때만 |
-| POST | `/family/<familyKey>/trip/<tripId>/upload?name=<파일명>` | 불필요 | 사진·영상만 그 여행 폴더로 업로드 |
+| GET | `/family/<familyKey>/trip/<tripId>/list` | 불필요 | 그 여행 폴더(`trips/<tripId>/`)의 사진 목록 — 장소·댓글 합쳐서 |
+| POST | `/family/<familyKey>/trip/<tripId>/upload?name=<파일명>&lat=&lng=&place=&takenAt=` | 불필요 | 사진·영상만 그 여행 폴더로 업로드 |
+| POST | `/family/<familyKey>/trip/<tripId>/comment` | 불필요 | 댓글 `{ key, author, text }` (삭제는 관리자만) |
 | POST | `/family/<familyKey>/trip/<tripId>/packing` | 불필요 | 가족이 고친 준비물 반영 `{ items:[{id,pack}], packExtra, packCheck }` |
 | GET | `/family/<familyKey>/trip/<tripId>/file/<key>` | 불필요 | 파일 — `<key>` 가 `trips/<tripId>/` 로 시작할 때만 |
 
@@ -99,6 +104,33 @@ wrangler secret put ALLOWED_ORIGIN   # https://nohhyunwook.github.io
 - 인증: `Authorization: Bearer <UPLOAD_TOKEN>` — `/file` 은 `<img>` 때문에 쿼리 토큰도 허용합니다.
 - 업로드 최대 크기: 기본 200MB (`MAX_BYTES` 로 조정). 영상은 압축하지 않고 그대로 올립니다.
 - 모든 응답에 CORS 헤더를 붙이며, `ALLOWED_ORIGIN` 으로 출처를 제한합니다.
+
+## 4-2. 📍 장소·댓글 메타 (`meta/<tripId>.json`)
+
+사진별 장소와 댓글은 R2 의 여행별 메타 파일 하나에 모읍니다.
+
+```json
+{
+  "places": { "trips/t1/168...-a.jpg": { "place": "하이원 리조트", "lat": 37.2204, "lng": 128.8166 } },
+  "comments": { "trips/t1/168...-a.jpg": [ { "id": "c...", "author": "아빠", "text": "여기 뷰 좋다!", "createdAt": 1765600000000 } ] },
+  "customPlaces": [ "정선 아리랑시장" ]
+}
+```
+
+- `places` 는 사진 자체의 위치(`customMetadata.place`)를 덮어씁니다. `place: ""` 는 「위치 미분류」로 못박은 것.
+- `customPlaces` 는 **사진이 아직 없어도 미리 만들어 둔 장소 패널**입니다. 앱 목록 응답의 `customPlaces` 로 내려갑니다.
+- `POST /meta?trip=` body — **관리자 토큰 필요**. 가족(`/family/.../meta`)·공유(`/share/.../meta`) 경로는 열지 않습니다(404).
+
+| body | 하는 일 |
+|---|---|
+| `{ key, place, lat?, lng? }` | 사진 한 장의 장소 지정/변경 (`place: ""` → 위치 미분류) |
+| `{ keys: [...], place, lat?, lng? }` | 여러 장을 한 번에 같은 장소로 (패널 이름 일괄 변경도 이 방식) |
+| `{ oldPlace, newPlace }` | 그 장소인 사진 전부와 빈 패널 이름을 한 번에 변경 |
+| `{ addPlace }` | 사진 없이 장소 패널만 추가 (`customPlaces`) |
+| `{ removePlace, keys? }` | 패널 삭제 — 사진은 지우지 않고 「위치 미분류」로 옮깁니다 |
+
+- 댓글은 관리자·가족·공유 **모두 작성**할 수 있고(`author` 20자·`text` 500자 제한), 삭제는 관리자 `DELETE /comment` 만.
+- 사진 `key` 는 반드시 `trips/<tripId>/...` 여야 합니다(다른 여행 메타에 끼어들지 못하게).
 
 ## 4-1. 이미 배포한 Worker를 새 버전으로 올리기 (공유·가족 전체 공유)
 

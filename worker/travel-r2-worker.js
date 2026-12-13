@@ -6,17 +6,27 @@
  *
  * [관리자 · 앱을 쓰는 노현욱 님]  Authorization: Bearer <UPLOAD_TOKEN> 필요
  *   GET    /health                              → { ok:true }
- *   GET    /list?trip=<tripId>                   → { ok:true, items:[{key,name,size,type,uploaded}] }
- *   POST   /upload?trip=<tripId>&name=<파일명>   (body = 파일 원본, Content-Type 그대로)
+ *   GET    /list?trip=<tripId>                   → { ok:true, items:[{key,name,size,type,uploaded,place,lat,lng,takenAt,comments}] }
+ *   POST   /upload?trip=<tripId>&name=<파일명>&lat=&lng=&place=&takenAt=  (body = 파일 원본)
  *   GET    /file/<key>?token=<업로드토큰>        → 파일 (이미지 <img> 용, 토큰은 쿼리로도 허용)
  *   DELETE /object?key=<key>                     → { ok:true }
+ *   POST   /meta?trip=<tripId>                   → 사진 장소 지정·이름 일괄 변경 (관리자 전용)
+ *            body { key, place, lat, lng } | { keys:[...], place, lat, lng } | { oldPlace, newPlace }
+ *   POST   /comment?trip=<tripId>                → body { key, author, text } → { ok:true, comments:[...] }
+ *   DELETE /comment?trip=<tripId>&key=<photoKey>&id=<commentId>  (관리자 전용)
+ *
+ *   · 사진별 장소·댓글은 여행별 메타 파일 meta/<tripId>.json 에 모읍니다.
+ *     { places: { [photoKey]: { place, lat, lng } }, comments: { [photoKey]: [{ id, author, text, createdAt }] } }
+ *   · 장소 지정/이름 변경(POST /meta)은 관리자 토큰이 있어야 합니다 — 가족·공유 링크에는 열지 않습니다.
+ *   · 댓글은 가족·공유 링크에서도 읽고 쓸 수 있습니다(삭제는 관리자만).
  *
  * [👨‍👩‍👧‍👦 가족 전체 공유 · 가족 링크를 받은 사람] 토큰 없이 familyKey 만으로 (삭제 불가)
  *   POST   /family/create                          (관리자 토큰 필요) body { familyKey, trips:[...], packingBase }
  *   DELETE /family/<familyKey>                     (관리자 토큰 필요) 가족 공유 끄기 = 링크 즉시 무효
  *   GET    /family/<familyKey>                     → { ok:true, updatedAt, packingUpdatedAt, trips:[...] }
  *   GET    /family/<familyKey>/trip/<tripId>/list  → 그 여행 폴더의 사진 목록
- *   POST   /family/<familyKey>/trip/<tripId>/upload?name=<파일명>
+ *   POST   /family/<familyKey>/trip/<tripId>/upload?name=<파일명>&lat=&lng=&place=&takenAt=
+ *   POST   /family/<familyKey>/trip/<tripId>/comment  → body { key, author, text }
  *   POST   /family/<familyKey>/trip/<tripId>/packing  → 가족이 고친 준비물만 반영(합집합, 삭제 없음)
  *   GET    /family/<familyKey>/trip/<tripId>/file/<key>  (key 가 trips/<tripId>/ 로 시작할 때만)
  *
@@ -32,6 +42,7 @@
  *   GET    /share/<shareId>                      → { ok:true, tripId, updatedAt, packingUpdatedAt, trip:<스냅샷> }
  *   GET    /share/<shareId>/list                 → 그 여행 폴더의 사진 목록
  *   POST   /share/<shareId>/upload?name=<파일명> → 그 여행 폴더로 사진·영상 올리기
+ *   POST   /share/<shareId>/comment              → body { key, author, text }
  *   POST   /share/<shareId>/packing              → 가족이 고친 준비물만 반영 { items:[{id,pack}], packExtra, packCheck }
  *   GET    /sharesub/<shareId>/file/<key>        → 파일 (key 가 trips/<tripId>/ 로 시작할 때만)
  *
@@ -55,6 +66,70 @@
 const SHARE_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 /* 👨‍👩‍👧‍👦 가족 전체 공유 키 — 24자 난수(A-Za-z0-9_-) */
 const FAMILY_KEY_RE = /^[A-Za-z0-9_-]{16,64}$/;
+/* 📍 장소·댓글 메타 파일 — meta/<tripId>.json */
+const META_MAX_BYTES = 1024 * 1024;
+const COMMENT_MAX = 500;
+const AUTHOR_MAX = 20;
+const PLACE_MAX = 60;
+
+/* 장소 이름 — 제어문자·앞뒤 공백 정리, 길이 제한 */
+function cleanPlace(v) {
+  return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, PLACE_MAX);
+}
+/* 숫자 쿼리를 범위 안에서만 받습니다 (위도 -90~90, 경도 -180~180) */
+function numIn(v, min, max) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  if (!isFinite(n) || n < min || n > max) return null;
+  return Math.round(n * 1e6) / 1e6;
+}
+function commentOut(c) {
+  if (!c || typeof c !== 'object') return null;
+  const id = String(c.id || '').slice(0, 40);
+  const text = String(c.text || '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, COMMENT_MAX);
+  if (!id || !text) return null;
+  return {
+    id: id,
+    author: String(c.author || '가족').trim().slice(0, AUTHOR_MAX) || '가족',
+    text: text,
+    createdAt: Number(c.createdAt) || 0,
+  };
+}
+function newCommentId() {
+  return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+/* meta 파일 모양을 항상 { places:{}, comments:{}, customPlaces:[] } 로 맞춥니다 */
+function normMeta(raw) {
+  const out = { v: 1, places: {}, comments: {}, customPlaces: [] };
+  if (!raw || typeof raw !== 'object') return out;
+  if (raw.places && typeof raw.places === 'object') {
+    for (const k of Object.keys(raw.places).slice(0, 5000)) {
+      const p = raw.places[k];
+      if (!p || typeof p !== 'object') continue;
+      const rec = { place: cleanPlace(p.place) };
+      const lat = numIn(p.lat, -90, 90);
+      const lng = numIn(p.lng, -180, 180);
+      if (lat != null) rec.lat = lat;
+      if (lng != null) rec.lng = lng;
+      /* place 가 빈 문자열이면 「위치 미분류」로 지정한 것 — 그대로 남깁니다 */
+      out.places[k] = rec;
+    }
+  }
+  if (Array.isArray(raw.customPlaces)) {
+    raw.customPlaces.slice(0, 200).forEach(n => {
+      const v = cleanPlace(n);
+      if (v && out.customPlaces.indexOf(v) < 0) out.customPlaces.push(v);
+    });
+  }
+  if (raw.comments && typeof raw.comments === 'object') {
+    for (const k of Object.keys(raw.comments).slice(0, 5000)) {
+      const list = Array.isArray(raw.comments[k]) ? raw.comments[k] : [];
+      const cs = list.slice(-500).map(commentOut).filter(Boolean);
+      if (cs.length) out.comments[k] = cs;
+    }
+  }
+  return out;
+}
 
 /* 공유 스냅샷에서 빼야 하는 것 — 예산·집행(정산), 토큰류, 여행 자체의 공유 메타 */
 const DROP_KEYS = ['budget', 'spend', 'share', 'r2', 'token', 'uptoken', 'uploadtoken'];
@@ -172,7 +247,7 @@ export default {
     const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim() || url.searchParams.get('token') || '';
     const authed = !env.UPLOAD_TOKEN || token === env.UPLOAD_TOKEN;
 
-    if (path === '/health') return json({ ok: true, bucket: !!(env.BUCKET), auth: !!env.UPLOAD_TOKEN, share: true, family: true });
+    if (path === '/health') return json({ ok: true, bucket: !!(env.BUCKET), auth: !!env.UPLOAD_TOKEN, share: true, family: true, meta: true });
 
     const safeName = (n) => String(n || '').replace(/[\\/:*?"<>|#%]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || ('file-' + Date.now());
     const safeTrip = (n) => String(n || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'default';
@@ -183,18 +258,155 @@ export default {
       do {
         const res = await env.BUCKET.list({ prefix, cursor, limit: 1000, include: ['customMetadata', 'httpMetadata'] });
         for (const o of res.objects) {
+          const cm = o.customMetadata || {};
+          const lat = numIn(cm.lat, -90, 90);
+          const lng = numIn(cm.lng, -180, 180);
           out.push({
             key: o.key,
-            name: (o.customMetadata && o.customMetadata.name) || o.key.split('/').pop(),
+            name: cm.name || o.key.split('/').pop(),
             size: o.size,
             type: (o.httpMetadata && o.httpMetadata.contentType) || '',
             uploaded: o.uploaded ? new Date(o.uploaded).toISOString() : '',
+            /* 📍 올릴 때 함께 보낸 위치·장소·촬영시각 */
+            place: cleanPlace(cm.place),
+            lat: lat,
+            lng: lng,
+            takenAt: String(cm.takenAt || '').slice(0, 32),
           });
         }
         cursor = res.truncated ? res.cursor : undefined;
       } while (cursor);
       out.sort((a, b) => String(a.uploaded).localeCompare(String(b.uploaded)) || a.key.localeCompare(b.key));
       return out;
+    };
+
+    /* 📍 여행별 메타 — 장소 오버라이드 + 사진별 댓글 (meta/<tripId>.json) */
+    const metaKeyOf = (trip) => `meta/${safeTrip(trip)}.json`;
+    const readMeta = async (trip) => {
+      const obj = await env.BUCKET.get(metaKeyOf(trip));
+      if (!obj) return normMeta(null);
+      try { return normMeta(JSON.parse(await obj.text())); } catch (e) { return normMeta(null); }
+    };
+    const writeMeta = async (trip, meta) => {
+      const clean = normMeta(meta);
+      const text = JSON.stringify(clean);
+      if (text.length > META_MAX_BYTES) return { err: '장소·댓글 내용이 너무 큽니다 (최대 1MB)', status: 413 };
+      await env.BUCKET.put(metaKeyOf(trip), text, {
+        httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: 'no-store' },
+        customMetadata: { name: 'meta-' + safeTrip(trip) + '.json', tripId: safeTrip(trip) },
+      });
+      return { ok: true, meta: clean };
+    };
+    /* 목록 아이템에 장소 오버라이드·댓글을 합쳐 돌려줍니다 */
+    const applyMeta = (trip, items, meta) => {
+      const m = meta || normMeta(null);
+      return items.map(it => {
+        const ov = m.places[it.key];
+        const cs = m.comments[it.key];
+        const out = Object.assign({}, it);
+        if (ov) {
+          out.place = ov.place || '';
+          if (ov.lat != null) out.lat = ov.lat;
+          if (ov.lng != null) out.lng = ov.lng;
+        }
+        out.comments = Array.isArray(cs) ? cs : [];
+        return out;
+      });
+    };
+    /* 댓글·장소 요청 body 읽기 (JSON) */
+    const readBody = async (request) => {
+      try { const b = await request.json(); return b && typeof b === 'object' ? b : null; } catch (e) { return null; }
+    };
+    /* 사진 key 가 그 여행 폴더 안인지 — 엉뚱한 key 로 메타가 불어나지 않게 */
+    const keyInTrip = (key, trip) => String(key || '').startsWith(`trips/${safeTrip(trip)}/`);
+    /* 댓글 한 건 저장 — meta/<trip>.json 의 comments[key] 끝에 붙입니다 */
+    const addComment = async (trip, key, author, text) => {
+      const a = String(author == null ? '' : author).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, AUTHOR_MAX);
+      const t = String(text == null ? '' : text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, COMMENT_MAX);
+      if (!keyInTrip(key, trip)) return { err: '사진 key 가 이 여행의 것이 아닙니다', status: 400 };
+      if (!a) return { err: '이름을 입력해 주세요', status: 400 };
+      if (!t) return { err: '댓글 내용을 입력해 주세요', status: 400 };
+      const meta = await readMeta(trip);
+      const rec = { id: newCommentId(), author: a, text: t, createdAt: Date.now() };
+      const list = String(key);
+      meta.comments[list] = (meta.comments[list] || []).concat([rec]).slice(-500);
+      const w = await writeMeta(trip, meta);
+      if (w.err) return { err: w.err, status: w.status };
+      return { ok: true, comment: rec, comments: meta.comments[list] };
+    };
+    /* 댓글 삭제 — 관리자만. meta 의 comments[key] 에서 id 가 같은 것만 뺍니다 */
+    const delComment = async (trip, key, id) => {
+      if (!keyInTrip(key, trip)) return { err: '사진 key 가 이 여행의 것이 아닙니다', status: 400 };
+      const meta = await readMeta(trip);
+      const list = String(key);
+      const before = meta.comments[list] || [];
+      const after = before.filter(c => c && String(c.id) !== String(id || ''));
+      if (after.length === before.length) return { err: '댓글을 찾지 못했습니다', status: 404 };
+      if (after.length) meta.comments[list] = after; else delete meta.comments[list];
+      const w = await writeMeta(trip, meta);
+      if (w.err) return { err: w.err, status: w.status };
+      return { ok: true, comments: after };
+    };
+    /* 장소 지정·패널 추가·삭제·이름 변경 — 관리자 전용
+       body  { key|keys, place, lat, lng } | { oldPlace, newPlace } | { addPlace } | { removePlace, keys? } */
+    const setPlaces = async (trip, body) => {
+      const meta = await readMeta(trip);
+
+      /* ① 사진이 없어도 장소 패널을 미리 만들기 */
+      if (body.addPlace !== undefined) {
+        const name = cleanPlace(body.addPlace);
+        if (!name) return { err: '장소 이름을 입력해 주세요', status: 400 };
+        if (meta.customPlaces.indexOf(name) < 0) meta.customPlaces.push(name);
+        meta.customPlaces = meta.customPlaces.slice(0, 200);
+        const w = await writeMeta(trip, meta);
+        if (w.err) return { err: w.err, status: w.status };
+        return { ok: true, place: name, keys: [], customPlaces: meta.customPlaces };
+      }
+
+      const place = cleanPlace(body.place != null ? body.place : body.newPlace);
+      const oldPlace = body.oldPlace != null ? cleanPlace(body.oldPlace) : '';
+      const removeName = body.removePlace != null ? cleanPlace(body.removePlace) : '';
+      const keys = [];
+      const addKey = k => { if (typeof k === 'string' && keyInTrip(k, trip) && keys.indexOf(k) < 0) keys.push(k); };
+      if (Array.isArray(body.keys)) body.keys.slice(0, 2000).forEach(addKey);
+      if (typeof body.key === 'string') addKey(body.key);
+
+      /* 패널 삭제·이름 변경은 사진 목록을 보고 그 장소의 사진을 모두 찾습니다 */
+      if (removeName || oldPlace) {
+        const items = applyMeta(trip, await listPrefix(`trips/${safeTrip(trip)}/`), meta);
+        const want = removeName || oldPlace;
+        items.forEach(it => { if (cleanPlace(it.place) === want) addKey(it.key); });
+      }
+
+      const emptyPanelRename = !!(oldPlace && meta.customPlaces.indexOf(oldPlace) >= 0);
+      if (!keys.length && !removeName && !emptyPanelRename) return { err: '바꿀 사진 key 가 없습니다', status: 400 };
+      if (oldPlace && !place) return { err: '새 장소 이름을 입력해 주세요', status: 400 };
+
+      for (const k of keys) {
+        const prev = meta.places[k] || {};
+        if (!place) {
+          /* 「위치 미분류」로 — 사진 자체의 위치값(customMetadata)까지 되살아나지 않게 빈 장소로 못박습니다 */
+          meta.places[k] = { place: '' };
+          if (prev.lat != null) meta.places[k].lat = prev.lat;
+          if (prev.lng != null) meta.places[k].lng = prev.lng;
+          continue;
+        }
+        const rec = { place: place };
+        const lat = numIn(body.lat, -90, 90), lng = numIn(body.lng, -180, 180);
+        const la = lat != null ? lat : numIn(prev.lat, -90, 90);
+        const ln = lng != null ? lng : numIn(prev.lng, -180, 180);
+        if (la != null) rec.lat = la;
+        if (ln != null) rec.lng = ln;
+        meta.places[k] = rec;
+      }
+      /* 빈 패널 목록(customPlaces)도 함께 맞춥니다 */
+      if (removeName) meta.customPlaces = meta.customPlaces.filter(n => n !== removeName);
+      if (oldPlace) meta.customPlaces = meta.customPlaces.map(n => n === oldPlace ? place : n).filter((n, i, a) => a.indexOf(n) === i);
+      if (place && body.keepCustom !== true && meta.customPlaces.indexOf(place) < 0 && !keys.length) meta.customPlaces.push(place);
+
+      const w = await writeMeta(trip, meta);
+      if (w.err) return { err: w.err, status: w.status };
+      return { ok: true, keys: keys, place: place, customPlaces: meta.customPlaces };
     };
 
     const putFile = async (trip, name, request) => {
@@ -205,11 +417,21 @@ export default {
       if (len && len > MAX) return { err: '파일이 너무 큽니다 (최대 ' + Math.round(MAX / 1048576) + 'MB)', status: 413 };
       const body = await request.arrayBuffer();
       if (body.byteLength > MAX) return { err: '파일이 너무 큽니다', status: 413 };
+      /* 📍 올릴 때 앱이 같이 보낸 위치·장소·촬영시각을 R2 customMetadata 에 남깁니다 */
+      const place = cleanPlace(url.searchParams.get('place'));
+      const lat = numIn(url.searchParams.get('lat'), -90, 90);
+      const lng = numIn(url.searchParams.get('lng'), -180, 180);
+      const takenAt = String(url.searchParams.get('takenAt') || '').trim().slice(0, 32);
+      const cm = { name };
+      if (place) cm.place = place;
+      if (lat != null) cm.lat = String(lat);
+      if (lng != null) cm.lng = String(lng);
+      if (takenAt) cm.takenAt = takenAt;
       await env.BUCKET.put(key, body, {
         httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000' },
-        customMetadata: { name },
+        customMetadata: cm,
       });
-      return { key, name, size: body.byteLength, type };
+      return { key, name, size: body.byteLength, type, place: place, lat: lat, lng: lng, takenAt: takenAt };
     };
 
     const sendFile = async (key, request) => {
@@ -373,13 +595,28 @@ export default {
         });
       }
 
-      /* 공유된 여행의 사진 목록 */
+      /* 공유된 여행의 사진 목록 — 장소 오버라이드·댓글 합쳐서 */
       const mShareList = path.match(/^\/share\/([A-Za-z0-9_-]{16,64})\/list$/);
       if (mShareList && request.method === 'GET') {
         if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
         const rec = await readShare(mShareList[1]);
         if (!rec) return json({ ok: false, error: '공유가 종료되었거나 없는 링크입니다' }, 404);
-        return json({ ok: true, items: await listPrefix(`trips/${rec.tripId}/`) });
+        const items = await listPrefix(`trips/${rec.tripId}/`);
+        const meta = await readMeta(rec.tripId);
+        return json({ ok: true, items: applyMeta(rec.tripId, items, meta), customPlaces: meta.customPlaces });
+      }
+
+      /* 공유 링크에서 댓글 달기 — 읽기·쓰기만, 삭제는 관리자만 */
+      const mShareComment = path.match(/^\/share\/([A-Za-z0-9_-]{16,64})\/comment$/);
+      if (mShareComment && request.method === 'POST') {
+        if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
+        const rec = await readShare(mShareComment[1]);
+        if (!rec) return json({ ok: false, error: '공유가 종료되었거나 없는 링크입니다' }, 404);
+        const body = await readBody(request);
+        if (!body) return json({ ok: false, error: 'bad body' }, 400);
+        const r = await addComment(rec.tripId, body.key, body.author, body.text);
+        if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+        return json({ ok: true, comment: r.comment, comments: r.comments });
       }
 
       /* 가족 폰에서 사진·영상 올리기 */
@@ -481,7 +718,9 @@ export default {
 
         /* 사진 목록 */
         if (action === 'list' && request.method === 'GET') {
-          return json({ ok: true, tripId: tripId, items: await listPrefix(`trips/${tripId}/`) });
+          const items = await listPrefix(`trips/${tripId}/`);
+          const meta = await readMeta(tripId);
+          return json({ ok: true, tripId: tripId, items: applyMeta(tripId, items, meta), customPlaces: meta.customPlaces });
         }
 
         /* 사진·영상 올리기 — 삭제는 없습니다 */
@@ -552,6 +791,21 @@ export default {
         return json({ ok: false, error: 'not found' }, 404);
       }
 
+      /* 가족 화면에서 댓글 달기 — 가족 누구나. 장소 지정(/meta)은 관리자만이라 여기서 열지 않습니다 */
+      const mFamComment = path.match(/^\/family\/([A-Za-z0-9_-]{16,64})\/trip\/([A-Za-z0-9_-]{1,64})\/comment$/);
+      if (mFamComment && request.method === 'POST') {
+        if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
+        const fkey = mFamComment[1], tripId = mFamComment[2];
+        const rec = await readFamily(fkey);
+        if (!rec) return json({ ok: false, error: '가족 공유가 종료되었거나 없는 링크입니다' }, 404);
+        if (!(rec.trips || []).some(t => t && t.id === tripId)) return json({ ok: false, error: '이 여행은 가족 공유에 없습니다' }, 404);
+        const body = await readBody(request);
+        if (!body) return json({ ok: false, error: 'bad body' }, 400);
+        const r = await addComment(tripId, body.key, body.author, body.text);
+        if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+        return json({ ok: true, comment: r.comment, comments: r.comments });
+      }
+
       /* 가족 화면의 사진 보기 — key 가 그 여행 폴더 안일 때만 */
       const mFamFile = path.match(/^\/family\/([A-Za-z0-9_-]{16,64})\/trip\/([A-Za-z0-9_-]{1,64})\/file\/(.+)$/);
       if (mFamFile && request.method === 'GET') {
@@ -569,13 +823,45 @@ export default {
       /* ============================================================
          관리자 (앱 본체) — 토큰 필요
          ============================================================ */
+      /* 장소 지정은 관리자만 — 가족·공유 링크의 /meta 는 열지 않습니다 */
+      if (/^\/share\/[A-Za-z0-9_-]{16,64}\/meta$/.test(path) ||
+        /^\/family\/[A-Za-z0-9_-]{16,64}\/trip\/[A-Za-z0-9_-]{1,64}\/meta$/.test(path)) {
+        return json({ ok: false, error: '장소 지정은 앱에서만 할 수 있습니다' }, 404);
+      }
       if (!authed) return json({ ok: false, error: 'unauthorized' }, 401);
       if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
+
+      /* --- 장소 지정·이름 일괄 변경 (관리자 전용) --- */
+      if (path === '/meta' && request.method === 'POST') {
+        const trip = safeTrip(url.searchParams.get('trip'));
+        const body = await readBody(request);
+        if (!body) return json({ ok: false, error: 'bad body' }, 400);
+        const r = await setPlaces(trip, body);
+        if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+        return json({ ok: true, keys: r.keys, place: r.place, customPlaces: r.customPlaces || [] });
+      }
+
+      /* --- 댓글 (관리자) --- */
+      if (path === '/comment' && request.method === 'POST') {
+        const trip = safeTrip(url.searchParams.get('trip'));
+        const body = await readBody(request);
+        if (!body) return json({ ok: false, error: 'bad body' }, 400);
+        const r = await addComment(trip, body.key, body.author, body.text);
+        if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+        return json({ ok: true, comment: r.comment, comments: r.comments });
+      }
+      if (path === '/comment' && request.method === 'DELETE') {
+        const trip = safeTrip(url.searchParams.get('trip'));
+        const r = await delComment(trip, url.searchParams.get('key'), url.searchParams.get('id'));
+        if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+        return json({ ok: true, comments: r.comments });
+      }
 
       /* --- 목록 --- */
       if (path === '/list' && request.method === 'GET') {
         const trip = safeTrip(url.searchParams.get('trip'));
-        return json({ ok: true, items: await listPrefix(`trips/${trip}/`) });
+        const meta = await readMeta(trip);
+        return json({ ok: true, items: applyMeta(trip, await listPrefix(`trips/${trip}/`), meta), customPlaces: meta.customPlaces });
       }
 
       /* --- 업로드 --- */
