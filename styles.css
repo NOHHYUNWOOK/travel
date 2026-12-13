@@ -564,17 +564,58 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .ph .bar > i{ display:block; height:100%; background:var(--accent); width:0; transition:width .2s; }
 
 .viewer{
-  position:fixed; inset:0; z-index:120; background:rgba(9,14,24,.95); display:flex; flex-direction:column;
+  position:fixed; inset:0; z-index:120; background:#070b12; display:flex; flex-direction:column;
   padding:env(safe-area-inset-top,0) 0 0;
 }
 .viewer .vtop{ display:flex; align-items:center; gap:8px; padding:10px 12px; color:#dbe6f3; font-size:13px; }
 .viewer .vtop .spacer{ flex:1; }
+.viewer .vtop .vcount{ font-weight:800; font-variant-numeric:tabular-nums; }
+.viewer .vtop .vsize{ opacity:.6; }
+.viewer .vtop .vstat{
+  font-size:12px; color:#7dd3fc; font-weight:800; max-width:44%;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.viewer .vtop .vadd{ font-size:20px; font-weight:800; }
+.viewer .vtop .vadd.busy{ opacity:.45; }
 .viewer .vtop button{ color:#fff; width:36px; height:36px; border-radius:10px; background:rgba(255,255,255,.12); display:grid; place-items:center; font-size:15px; }
-.viewer .vbody{ flex:1; display:grid; place-items:center; overflow:hidden; padding:0 0 10px; }
-.viewer .vbody img, .viewer .vbody video{ max-width:100%; max-height:100%; object-fit:contain; }
-.viewer .vnav{ display:flex; justify-content:space-between; padding:0 12px 14px; }
+/* vbody: 좌우로는 우리가 사진을 끌고, 위아래는 브라우저에 맡깁니다(pan-y) */
+.viewer .vbody{
+  flex:1; position:relative; display:grid; place-items:center; overflow:hidden; padding:0;
+  touch-action:pan-y; user-select:none; -webkit-user-select:none;
+}
+.viewer .vstage{ width:100%; height:100%; display:grid; place-items:center; will-change:transform,opacity; }
+.viewer .vstage img, .viewer .vstage video{ max-width:100%; max-height:100%; object-fit:contain; display:block; -webkit-user-drag:none; user-select:none; -webkit-user-select:none; }
+/* 동영상 — 기본 컨트롤 대신 직접 그린 재생 버튼·진행바 (영상 위에서도 손가락으로 넘기기 위해) */
+.viewer .vvideo{ position:relative; display:flex; max-width:100%; max-height:100%; line-height:0; }
+.viewer .vvideo video{ background:#000; }
+.viewer .vvideo .vplay{
+  position:absolute; inset:0; margin:auto; width:64px; height:64px; border-radius:50%;
+  background:rgba(15,23,42,.55); color:#fff; font-size:24px; display:grid; place-items:center;
+  border:0; padding:0 0 2px; -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px);
+  transition:opacity .15s;
+}
+.viewer .vvideo.playing .vplay{ opacity:0; }
+.viewer .vvideo .vbar{
+  position:absolute; left:0; right:0; bottom:0; height:26px; display:flex; align-items:center; gap:8px;
+  padding:0 10px; background:linear-gradient(transparent, rgba(0,0,0,.55)); color:#e6eef8; font-size:11px;
+  font-variant-numeric:tabular-nums; line-height:1;
+}
+.viewer .vvideo .vprog{ position:relative; flex:1; height:3px; border-radius:2px; background:rgba(255,255,255,.32); overflow:hidden; }
+.viewer .vvideo .vprog i{ position:absolute; left:0; top:0; bottom:0; width:0; background:#38bdf8; }
+/* 가장자리 반투명 화살표 — 엄지로도 누르기 좋게 44×72 */
+.viewer .vsw{
+  position:absolute; top:50%; transform:translateY(-50%); z-index:2;
+  width:44px; height:72px; border-radius:14px; color:#fff; font-size:28px; line-height:1;
+  background:rgba(255,255,255,.10); display:grid; place-items:center; padding:0 0 4px;
+  -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px);
+}
+.viewer .vsw.prev{ left:6px; }
+.viewer .vsw.next{ right:6px; }
+.viewer .vsw:disabled{ opacity:0; pointer-events:none; }
+.viewer .vnav{ display:flex; justify-content:space-between; align-items:center; gap:8px; padding:0 12px calc(14px + env(safe-area-inset-bottom, 0px)); }
 .viewer .vnav button{ color:#fff; padding:9px 16px; border-radius:11px; background:rgba(255,255,255,.12); font-weight:700; font-size:13px; }
 .viewer .vnav button:disabled{ opacity:.25; }
+.viewer .vnav .vopen{ color:#fff; text-decoration:none; padding:9px 14px; border-radius:11px; background:rgba(255,255,255,.12); font-weight:700; font-size:13px; white-space:nowrap; }
 
 /* ---------- modal ---------- */
 .mask{

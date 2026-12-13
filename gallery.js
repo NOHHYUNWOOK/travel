@@ -148,6 +148,11 @@
     G.status = msg;
     const el = document.getElementById('galStatus');
     if (el) el.textContent = msg;
+    /* 뷰어를 열어 둔 채 사진을 올릴 때도 진행 상황이 보이게 */
+    const vs = document.querySelector('#layer .viewer .vstat');
+    if (vs) { vs.textContent = msg; vs.style.display = msg ? '' : 'none'; }
+    const ad = document.querySelector('#layer .viewer .vadd');
+    if (ad) ad.classList.toggle('busy', !!msg);
   }
   async function addFiles(fileList) {
     const t = trip(); if (!t) return;
@@ -181,6 +186,12 @@
     G.cache[t.id] = null; delete G.cache[t.id];
     if (on()) await load(t.id); else { await load(t.id); }
     setStatus('');
+    /* 뷰어를 열어 둔 채 올렸으면 그 자리에서 목록을 따라오게 — 지금 보던 사진은 유지하고 장 수만 갱신 */
+    if (G.viewer && G.viewer.trip.id === t.id) {
+      const ps = G.cache[t.id] || [];
+      if (!ps.length) closeViewer();
+      else { G.viewer.idx = Math.max(0, Math.min(G.viewer.idx, ps.length - 1)); drawViewer(0); }
+    }
     repaint();
     toast(fail ? (n + '개 올림 · ' + fail + '개 실패') : (n + '개 올렸습니다'), { ms: 2600 });
   }
@@ -207,45 +218,139 @@
         (sh ? '' : '<button class="del" data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">✕</button>') + '</div>';
     }).join('') + '</div>'
       : '<div class="empty" style="margin:12px"><span class="big">📷</span><p>' + (G.loading[t.id] ? '사진을 불러오는 중…' : (sh ? '아직 사진이 없습니다.<br>가족이 찍은 사진·영상을 여기서 바로 올려 보세요.' : '아직 사진이 없습니다.<br>여행 중 찍은 사진·영상을 올려 보세요.')) + '</p>' +
-      '<button class="btn primary" data-act="gal:pick">＋ 사진 올리기</button></div>';
+      '<button class="btn primary" data-act="gal:pick">＋ 사진 추가</button></div>';
     return '<div class="toolbar"><div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' + esc2(G.status || ('사진 ' + photos.length + '장')) + '</span></div>' +
       (sh ? '' : '<button class="btn ghost sm" data-act="settings:open">⚙️ R2 설정</button>') +
-      '<button class="btn primary sm" data-act="gal:pick">＋ 사진·영상</button></div>' +
+      '<button class="btn primary sm" data-act="gal:pick">＋ 사진 추가</button>' +
+      '<button class="btn ghost sm galvid" data-act="gal:pickvid" aria-label="동영상 추가" title="동영상 추가">🎬</button></div>' +
       '<div class="tabbody"><div class="card gal">' + notice + grid + '</div>' +
-      '<input type="file" id="galFile" accept="image/*,video/*" multiple hidden>' +
+      /* 사진은 accept=image/* 로 두어 누르자마자 폰 갤러리(포토피커) 다중 선택이 바로 열립니다. 동영상은 🎬 보조 버튼으로 */
+      '<input type="file" id="galFile" accept="image/*" multiple hidden>' +
+      '<input type="file" id="galVideo" accept="video/*" multiple hidden>' +
       '<div style="display:flex;align-items:center;gap:8px;margin:20px 2px 8px"><h3 style="font-size:15px">일정</h3>' +
       '<span style="font-size:12px;color:#93a3b8">사진을 보면서 일정·구분·항목을 같이 봅니다</span></div>' +
       window.__travel.refTable(t) +
       '</div>';
   }
 
-  /* ---------------- 뷰어 ---------------- */
+  /* ---------------- 뷰어 (좌우 슬라이드 연속 보기) ---------------- */
+  function vPhotos() { return G.viewer ? (G.cache[G.viewer.trip.id] || []) : []; }
   function openViewer(t, id) {
     const photos = G.cache[t.id] || [];
     const idx = photos.findIndex(p => p.id === id);
     if (idx < 0) return;
     G.viewer = { trip: t, idx: idx };
-    drawViewer();
+    drawViewer(0);
   }
-  function drawViewer() {
+  /* 껍데기(.viewer)는 처음 한 번만 만들고, 사진이 바뀔 때는 .vstage 내용·숫자·버튼 상태만 갱신합니다.
+     이렇게 하면 리스너를 다시 붙일 일이 없고, 넘길 때 새 장면이 옆에서 미끄러져 들어옵니다. */
+  function drawViewer(dir) {
     const v = G.viewer; if (!v) return;
-    const photos = G.cache[v.trip.id] || [];
+    const photos = vPhotos();
     const p = photos[v.idx];
     if (!p) { closeViewer(); return; }
-    const vid = isVideo(p);
-    const body = vid
-      ? '<video src="' + esc2(p.src) + '" controls autoplay playsinline></video>'
-      : '<img src="' + esc2(p.src) + '" alt="' + esc2(p.name || '') + '">';
-    document.getElementById('layer').innerHTML =
-      '<div class="viewer"><div class="vtop"><span>' + (v.idx + 1) + ' / ' + photos.length + '</span>' +
-      '<span style="opacity:.6">' + esc2(fmtSize(p.size)) + '</span><span class="spacer"></span>' +
-      (guest() ? '' : '<button data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">🗑</button>') +
-      '<button data-act="gal:close" aria-label="닫기">✕</button></div>' +
-      '<div class="vbody">' + body + '</div>' +
-      '<div class="vnav"><button data-act="gal:prev"' + (v.idx <= 0 ? ' disabled' : '') + '>← 이전</button>' +
-      '<a class="btn ghost" style="background:rgba(255,255,255,.12);color:#fff;border:none" href="' + esc2(p.src) + '" target="_blank" rel="noopener">원본 열기</a>' +
-      '<button data-act="gal:next"' + (v.idx >= photos.length - 1 ? ' disabled' : '') + '>다음 →</button></div></div>';
-    document.body.style.overflow = 'hidden'; document.body.classList.add('has-modal');
+    const layer = document.getElementById('layer');
+    let root = layer.querySelector('.viewer');
+    if (!root) {
+      layer.innerHTML =
+        '<div class="viewer" role="dialog" aria-modal="true" aria-label="사진 보기">' +
+        '<div class="vtop"><span class="vcount"></span><span class="vsize"></span><span class="vstat" style="display:none"></span><span class="spacer"></span>' +
+        '<button class="vadd" data-act="gal:pick" aria-label="사진 추가" title="사진 추가">＋</button>' +
+        '<button class="vdel" data-act="gal:del" aria-label="삭제">🗑</button>' +
+        '<button data-act="gal:close" aria-label="닫기">✕</button></div>' +
+        '<div class="vbody">' +
+        '<button class="vsw prev" data-act="gal:prev" aria-label="이전 사진">‹</button>' +
+        '<div class="vstage"></div>' +
+        '<button class="vsw next" data-act="gal:next" aria-label="다음 사진">›</button></div>' +
+        '<div class="vnav"><button data-act="gal:prev">← 이전</button>' +
+        '<a class="vopen" target="_blank" rel="noopener">원본 열기</a>' +
+        '<button data-act="gal:next">다음 →</button></div></div>';
+      root = layer.querySelector('.viewer');
+      document.body.style.overflow = 'hidden'; document.body.classList.add('has-modal');
+    }
+    root.querySelector('.vcount').textContent = (v.idx + 1) + ' / ' + photos.length;
+    root.querySelector('.vsize').textContent = fmtSize(p.size);
+    const del = root.querySelector('.vdel');
+    if (del) { del.dataset.id = p.id; del.style.display = guest() ? 'none' : ''; }
+    root.querySelector('.vopen').href = p.src;
+    const first = v.idx <= 0, last = v.idx >= photos.length - 1;
+    Array.prototype.forEach.call(root.querySelectorAll('.vsw.prev, .vnav [data-act="gal:prev"]'), b => { b.disabled = first; });
+    Array.prototype.forEach.call(root.querySelectorAll('.vsw.next, .vnav [data-act="gal:next"]'), b => { b.disabled = last; });
+
+    const stage = root.querySelector('.vstage');
+    if (isVideo(p)) {
+      /* 동영상도 사진과 똑같이 손가락으로 넘길 수 있게 — 브라우저 기본 컨트롤은 영상 위 터치를 가로채
+         스와이프가 먹지 않습니다. 대신 누르면 재생/멈춤, 앙은 진행바·시간을 직접 그립니다. */
+      stage.innerHTML = '<div class="vvideo"><video src="' + esc2(p.src) + '" playsinline preload="metadata"></video>' +
+        '<button class="vplay" aria-label="재생·멈춤">▶</button>' +
+        '<div class="vbar"><span class="vprog"><i></i></span><span class="vtime">0:00</span></div></div>';
+      bindVideo(stage);
+    } else {
+      stage.innerHTML = '<img src="' + esc2(p.src) + '" alt="' + esc2(p.name || '') + '" draggable="false">';
+    }
+    stage.style.transition = 'none';
+    stage.style.transform = dir ? 'translateX(' + (dir > 0 ? 55 : -55) + '%)' : 'translateX(0)';
+    stage.style.opacity = dir ? '.35' : '1';
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      stage.style.transition = 'transform .24s cubic-bezier(.22,.7,.3,1), opacity .24s ease-out';
+      stage.style.transform = 'translateX(0)'; stage.style.opacity = '1';
+    }));
+    preloadNear(v.idx);
+  }
+  /* 동영상 장 — 누르면 재생/멈춤, 진행바·시간은 직접 그립니다 (스와이프를 막지 않게) */
+  function bindVideo(stage) {
+    const wrap = stage.querySelector('.vvideo'); if (!wrap) return;
+    const video = wrap.querySelector('video');
+    const btn = wrap.querySelector('.vplay');
+    const prog = wrap.querySelector('.vprog i');
+    const time = wrap.querySelector('.vtime');
+    const mmss = t => {
+      if (!isFinite(t) || t < 0) t = 0;
+      return Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+    };
+    const sync = () => {
+      const playing = !video.paused && !video.ended;
+      wrap.classList.toggle('playing', playing);
+      btn.textContent = playing ? '❚❚' : '▶';
+      const d = isFinite(video.duration) ? video.duration : 0;
+      prog.style.width = d ? Math.min(100, video.currentTime / d * 100) + '%' : '0%';
+      time.textContent = mmss(video.currentTime) + (d ? ' / ' + mmss(d) : '');
+    };
+    ['play', 'pause', 'ended', 'timeupdate', 'loadedmetadata', 'durationchange'].forEach(ev => video.addEventListener(ev, sync));
+    const toggle = () => {
+      /* 방금 밀어서 넘긴 손가락이면 재생/멈춤으로 오해하지 않게 */
+      if (G.swipedAt && Date.now() - G.swipedAt < 350) return;
+      if (video.paused || video.ended) video.play().catch(() => { }); else video.pause();
+      sync();
+    };
+    video.addEventListener('click', toggle);
+    btn.addEventListener('click', e => { e.stopPropagation(); toggle(); });
+    sync();
+  }
+  /* 다음·이전 장을 미리 받아 두어 넘길 때 바로 뜨게 합니다 */
+  function preloadNear(idx) {
+    const photos = vPhotos();
+    [idx - 1, idx + 1].forEach(i => {
+      const q = photos[i];
+      if (!q || isVideo(q)) return;
+      const im = new Image(); im.src = q.src;
+    });
+  }
+  function stepViewer(dir) {
+    const v = G.viewer; if (!v) return;
+    const photos = vPhotos();
+    const nx = v.idx + dir;
+    if (nx < 0 || nx >= photos.length) { nudgeViewer(dir); return; }
+    v.idx = nx;
+    drawViewer(dir);
+  }
+  /* 끝에서 더 밀면 살짝 튕겼다 돌아오게 해 '더 없다'를 알립니다 */
+  function nudgeViewer(dir) {
+    const el = document.querySelector('#layer .vstage'); if (!el) return;
+    const d = dir > 0 ? 14 : -14;
+    el.style.transition = 'transform .11s ease-out';
+    el.style.transform = 'translateX(' + d + 'px)';
+    setTimeout(() => { el.style.transition = 'transform .17s ease-out'; el.style.transform = 'translateX(0)'; }, 110);
   }
   function closeViewer() {
     G.viewer = null;
@@ -275,8 +380,58 @@
     } catch (e) { toast('삭제하지 못했습니다: ' + e.message, { ms: 3600 }); }
   }
 
+  /* ---------------- 스와이프·키보드 (한 번만 등록) ---------------- */
+  const SW = { id: null, x: 0, y: 0, dx: 0, axis: '', stage: null };
+  (function bindOnce() {
+    const layerEl = document.getElementById('layer');
+    if (!layerEl) return;
+    layerEl.addEventListener('pointerdown', e => {
+      if (!G.viewer) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const tgt = e.target;
+      if (!tgt.closest || !tgt.closest('.vbody') || tgt.closest('.vsw')) return;
+      const stage = layerEl.querySelector('.vstage'); if (!stage) return;
+      SW.id = e.pointerId; SW.x = e.clientX; SW.y = e.clientY; SW.dx = 0; SW.axis = ''; SW.stage = stage;
+    }, true);
+    layerEl.addEventListener('pointermove', e => {
+      if (SW.id == null || e.pointerId !== SW.id) return;
+      const dx = e.clientX - SW.x, dy = e.clientY - SW.y;
+      if (!SW.axis) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        SW.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+        if (SW.axis === 'x') { try { SW.stage.setPointerCapture(e.pointerId); } catch (_) { } }
+      }
+      if (SW.axis !== 'x') return;
+      if (e.cancelable) e.preventDefault();
+      SW.dx = dx;
+      SW.stage.style.transition = 'none';
+      SW.stage.style.transform = 'translateX(' + dx + 'px)';
+      SW.stage.style.opacity = String(Math.max(.55, 1 - Math.abs(dx) / 420));
+    }, true);
+    const endSwipe = e => {
+      if (SW.id == null) return;
+      if (e && e.pointerId != null && e.pointerId !== SW.id) return;
+      const dx = SW.dx, axis = SW.axis, stage = SW.stage;
+      SW.id = null; SW.axis = ''; SW.dx = 0; SW.stage = null;
+      if (!stage || axis !== 'x') return;
+      if (dx <= -45) { G.swipedAt = Date.now(); stepViewer(1); return; }
+      if (dx >= 45) { G.swipedAt = Date.now(); stepViewer(-1); return; }
+      stage.style.transition = 'transform .2s cubic-bezier(.22,.7,.3,1), opacity .2s ease-out';
+      stage.style.transform = 'translateX(0)'; stage.style.opacity = '1';
+    };
+    layerEl.addEventListener('pointerup', endSwipe, true);
+    layerEl.addEventListener('pointercancel', endSwipe, true);
+
+    document.addEventListener('keydown', e => {
+      if (!G.viewer) return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); stepViewer(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); stepViewer(1); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeViewer(); }
+    });
+  })();
+
   /* ---------------- events ---------------- */
-  const GAL_ACTS = ['gal:pick', 'gal:view', 'gal:del', 'gal:close', 'gal:prev', 'gal:next'];
+  const GAL_ACTS = ['gal:pick', 'gal:pickvid', 'gal:view', 'gal:del', 'gal:close', 'gal:prev', 'gal:next'];
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
@@ -287,15 +442,17 @@
     e.preventDefault(); e.stopPropagation();
     const t = trip();
     if (a === 'gal:pick') { const f = document.getElementById('galFile'); if (f) f.click(); }
+    else if (a === 'gal:pickvid') { const f = document.getElementById('galVideo'); if (f) f.click(); }
     else if (a === 'gal:view') { if (t) openViewer(t, el.dataset.id); }
     else if (a === 'gal:del') { if (t) delPhoto(t, el.dataset.id); }
     else if (a === 'gal:close') { closeViewer(); }
-    else if (a === 'gal:prev') { if (G.viewer && G.viewer.idx > 0) { G.viewer.idx--; drawViewer(); } }
-    else if (a === 'gal:next') { const ps = G.viewer ? (G.cache[G.viewer.trip.id] || []) : []; if (G.viewer && G.viewer.idx < ps.length - 1) { G.viewer.idx++; drawViewer(); } }
+    else if (a === 'gal:prev') { stepViewer(-1); }
+    else if (a === 'gal:next') { stepViewer(1); }
   }, true);
 
   document.addEventListener('change', e => {
-    if (e.target && e.target.id === 'galFile') { addFiles(e.target.files); e.target.value = ''; }
+    if (!e.target) return;
+    if (e.target.id === 'galFile' || e.target.id === 'galVideo') { addFiles(e.target.files); e.target.value = ''; }
   });
 
   window.TravelGallery = {
