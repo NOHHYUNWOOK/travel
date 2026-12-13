@@ -7,7 +7,9 @@
  * [관리자 · 앱을 쓰는 노현욱 님]  Authorization: Bearer <UPLOAD_TOKEN> 필요
  *   GET    /health                              → { ok:true }
  *   GET    /list?trip=<tripId>                   → { ok:true, items:[{key,name,size,type,uploaded,place,lat,lng,takenAt,comments}] }
- *   POST   /upload?trip=<tripId>&name=<파일명>&lat=&lng=&place=&takenAt=  (body = 파일 원본)
+ *   POST   /upload?trip=<tripId>&name=<파일명>&lat=&lng=&place=&takenAt=  (body = 파일 원본, 스트림 그대로 R2 로)
+ *   POST   /upload/init?trip=&name=&type=  ·  PUT /upload/part?key=&uploadId=&part=  ·  POST /upload/complete
+ *          → 큰 동영상(8MB 넘음) 멀티파트 업로드. 폰 동영상을 통째로 받으면 메모리(128MB)·본문(100MB) 한도로 실패합니다.
  *   GET    /file/<key>?token=<업로드토큰>        → 파일 (이미지 <img> 용, 토큰은 쿼리로도 허용)
  *   DELETE /object?key=<key>                     → { ok:true }
  *   POST   /meta?trip=<tripId>                   → 사진 장소 지정·이름 일괄 변경 (관리자 전용)
@@ -68,6 +70,23 @@ const SHARE_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const FAMILY_KEY_RE = /^[A-Za-z0-9_-]{16,64}$/;
 /* 📍 장소·댓글 메타 파일 — meta/<tripId>.json */
 const META_MAX_BYTES = 1024 * 1024;
+/* 🎬 큰 동영상 — R2 멀티파트 업로드 한 조각 크기(8MB).
+   Worker 는 요청 본문 100MB·메모리 128MB 한도가 있어서, 폰 동영상을 통째로 받으면 1102(OOM)·413 으로 실패합니다. */
+const MP_CHUNK = 8 * 1024 * 1024;
+/* 확장자 → MIME — 폰·PC 가 type 을 비워 보낼 때(application/octet-stream) 보정합니다 */
+const EXT_MIME = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  heic: 'image/heic', heif: 'image/heif', avif: 'image/avif',
+  mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/x-m4v', webm: 'video/webm',
+  '3gp': 'video/3gpp', mkv: 'video/x-matroska', avi: 'video/x-msvideo',
+};
+/* 사진·영상 MIME — 비어 있으면 파일 이름 확장자로 채웁니다 */
+function typeOf(rawType, name) {
+  const t = String(rawType || '').toLowerCase().split(';')[0].trim();
+  if (/^(image|video)\//.test(t)) return t;
+  const e = (String(name || '').match(/\.([a-z0-9]+)$/i) || [, ''])[1].toLowerCase();
+  return EXT_MIME[e] || t || 'application/octet-stream';
+}
 const COMMENT_MAX = 500;
 const AUTHOR_MAX = 20;
 const PLACE_MAX = 60;
@@ -247,7 +266,7 @@ export default {
     const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim() || url.searchParams.get('token') || '';
     const authed = !env.UPLOAD_TOKEN || token === env.UPLOAD_TOKEN;
 
-    if (path === '/health') return json({ ok: true, bucket: !!(env.BUCKET), auth: !!env.UPLOAD_TOKEN, share: true, family: true, meta: true });
+    if (path === '/health') return json({ ok: true, bucket: !!(env.BUCKET), auth: !!env.UPLOAD_TOKEN, share: true, family: true, meta: true, multipart: true });
 
     const safeName = (n) => String(n || '').replace(/[\\/:*?"<>|#%]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || ('file-' + Date.now());
     const safeTrip = (n) => String(n || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'default';
@@ -409,29 +428,77 @@ export default {
       return { ok: true, keys: keys, place: place, customPlaces: meta.customPlaces };
     };
 
-    const putFile = async (trip, name, request) => {
-      const key = `trips/${trip}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${name}`;
-      const type = request.headers.get('Content-Type') || 'application/octet-stream';
-      const len = Number(request.headers.get('Content-Length') || 0);
-      const MAX = Number(env.MAX_BYTES || 200 * 1024 * 1024);
-      if (len && len > MAX) return { err: '파일이 너무 큽니다 (최대 ' + Math.round(MAX / 1048576) + 'MB)', status: 413 };
-      const body = await request.arrayBuffer();
-      if (body.byteLength > MAX) return { err: '파일이 너무 큽니다', status: 413 };
-      /* 📍 올릴 때 앱이 같이 보낸 위치·장소·촬영시각을 R2 customMetadata 에 남깁니다 */
+    /* 📍 올릴 때 앱이 같이보낸 위치·장소·촬영시각 → R2 customMetadata */
+    const uploadMeta = (name) => {
       const place = cleanPlace(url.searchParams.get('place'));
       const lat = numIn(url.searchParams.get('lat'), -90, 90);
       const lng = numIn(url.searchParams.get('lng'), -180, 180);
       const takenAt = String(url.searchParams.get('takenAt') || '').trim().slice(0, 32);
-      const cm = { name };
+      const cm = { name: name };
       if (place) cm.place = place;
       if (lat != null) cm.lat = String(lat);
       if (lng != null) cm.lng = String(lng);
       if (takenAt) cm.takenAt = takenAt;
-      await env.BUCKET.put(key, body, {
+      return { cm: cm, place: place, lat: lat, lng: lng, takenAt: takenAt };
+    };
+    const newKey = (trip, name) => `trips/${trip}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${name}`;
+
+    const putFile = async (trip, name, request) => {
+      const key = newKey(trip, name);
+      /* 파일 이름 확장자로 MIME 보정 — 아이폰 MOV 는 type 이 빈 채로 오는 일이 있습니다 */
+      const type = typeOf(request.headers.get('Content-Type'), name);
+      const len = Number(request.headers.get('Content-Length') || 0);
+      const MAX = Number(env.MAX_BYTES || 200 * 1024 * 1024);
+      if (len && len > MAX) return { err: '파일이 너무 큽니다 (최대 ' + Math.round(MAX / 1048576) + 'MB)', status: 413 };
+      const m = uploadMeta(name);
+      /* ⚠️ request.arrayBuffer() 로 통째로 받지 않고 body 스트림을 그대로 R2 에 넘깁니다.
+         폰 동영상을 통째로 메모리에 올리면 Worker 메모리(128MB)를 넘어 1102(OOM)로 실패했습니다. */
+      const obj = await env.BUCKET.put(key, request.body, {
         httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000' },
-        customMetadata: cm,
+        customMetadata: m.cm,
       });
-      return { key, name, size: body.byteLength, type, place: place, lat: lat, lng: lng, takenAt: takenAt };
+      return { key: key, name: name, size: (obj && obj.size) || len || 0, type: type, place: m.place, lat: m.lat, lng: m.lng, takenAt: m.takenAt };
+    };
+
+    /* ===== 🎬 큰 동영상 — R2 멀티파트 업로드 (init → part × N → complete) ===== */
+    const mpInit = async (trip, request) => {
+      const name = safeName(url.searchParams.get('name'));
+      const type = typeOf(url.searchParams.get('type') || request.headers.get('x-file-type'), name);
+      if (!/^(image|video)\//i.test(type)) return { err: '사진·영상만 올릴 수 있습니다', status: 415 };
+      const key = newKey(trip, name);
+      const m = uploadMeta(name);
+      const mp = await env.BUCKET.createMultipartUpload(key, {
+        httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000' },
+        customMetadata: m.cm,
+      });
+      return { ok: true, key: key, uploadId: mp.uploadId, name: name, type: type, chunk: MP_CHUNK };
+    };
+    const mpPart = async (key, uploadId, partNumber, request) => {
+      if (!key || !uploadId) return { err: 'key·uploadId 가 없습니다', status: 400 };
+      if (!key.startsWith('trips/')) return { err: 'bad key', status: 400 };
+      const n = Number(partNumber);
+      if (!(n >= 1 && n <= 10000)) return { err: 'partNumber 가 올바르지 않습니다', status: 400 };
+      const mp = env.BUCKET.resumeMultipartUpload(key, uploadId);
+      const part = await mp.uploadPart(n, request.body);
+      return { ok: true, partNumber: part.partNumber, etag: part.etag };
+    };
+    const mpComplete = async (body) => {
+      const key = String((body && body.key) || '');
+      const uploadId = String((body && body.uploadId) || '');
+      if (!key.startsWith('trips/') || !uploadId) return { err: 'key·uploadId 가 올바르지 않습니다', status: 400 };
+      const parts = (Array.isArray(body && body.parts) ? body.parts : []).map(p => ({
+        partNumber: Number(p && p.partNumber) || 0,
+        etag: String((p && p.etag) || ''),
+      })).filter(p => p.partNumber > 0 && p.etag).sort((a, b) => a.partNumber - b.partNumber);
+      if (!parts.length) return { err: '올린 조각(part)이 없습니다', status: 400 };
+      const mp = env.BUCKET.resumeMultipartUpload(key, uploadId);
+      const obj = await mp.complete(parts);
+      const name = String(key.split('/').pop() || '').replace(/^\d+-[a-z0-9]{4}-/, '');
+      return {
+        ok: true, key: (obj && obj.key) || key, name: name,
+        size: (obj && obj.size) || 0,
+        type: (obj && obj.httpMetadata && obj.httpMetadata.contentType) || '',
+      };
     };
 
     const sendFile = async (key, request) => {
@@ -619,15 +686,45 @@ export default {
         return json({ ok: true, comment: r.comment, comments: r.comments });
       }
 
-      /* 가족 폰에서 사진·영상 올리기 */
+      /* 공유 링크 — 큰 동영상 멀티파트 업로드 (init·part·complete) */
+      const mShareMp = path.match(/^\/share\/([A-Za-z0-9_-]{16,64})\/upload\/(init|part|complete)$/);
+      if (mShareMp) {
+        if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
+        const rec = await readShare(mShareMp[1]);
+        if (!rec) return json({ ok: false, error: '공유가 종료되었거나 없는 링크입니다' }, 404);
+        const step = mShareMp[2];
+        if (step === 'init' && request.method === 'POST') {
+          const r = await mpInit(rec.tripId, request);
+          if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+          return json(r);
+        }
+        if (step === 'part' && (request.method === 'PUT' || request.method === 'POST')) {
+          const key = url.searchParams.get('key') || '';
+          if (!key.startsWith(`trips/${rec.tripId}/`)) return json({ ok: false, error: 'bad key' }, 400);
+          const r = await mpPart(key, url.searchParams.get('uploadId') || '', url.searchParams.get('part'), request);
+          if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+          return json(r);
+        }
+        if (step === 'complete' && request.method === 'POST') {
+          const body = await readBody(request);
+          if (!body) return json({ ok: false, error: 'bad body' }, 400);
+          if (!String(body.key || '').startsWith(`trips/${rec.tripId}/`)) return json({ ok: false, error: 'bad key' }, 400);
+          const r = await mpComplete(body);
+          if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+          return json(r);
+        }
+      }
+
+      /* 공유 링크 — 작은 파일은 한 번에 */
       const mShareUp = path.match(/^\/share\/([A-Za-z0-9_-]{16,64})\/upload$/);
       if (mShareUp && request.method === 'POST') {
         if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
         const rec = await readShare(mShareUp[1]);
         if (!rec) return json({ ok: false, error: '공유가 종료되었거나 없는 링크입니다' }, 404);
-        const type = request.headers.get('Content-Type') || 'application/octet-stream';
+        const name = safeName(url.searchParams.get('name'));
+        const type = typeOf(request.headers.get('Content-Type'), name);
         if (!/^(image|video)\//i.test(type)) return json({ ok: false, error: '사진·영상만 올릴 수 있습니다' }, 415);
-        const res = await putFile(rec.tripId, safeName(url.searchParams.get('name')), request);
+        const res = await putFile(rec.tripId, name, request);
         if (res.err) return json({ ok: false, error: res.err }, res.status || 400);
         return json(Object.assign({ ok: true }, res));
       }
@@ -706,6 +803,36 @@ export default {
         });
       }
 
+      /* 가족 화면 — 큰 동영상 멀티파트 업로드 (init·part·complete) */
+      const mFamMp = path.match(/^\/family\/([A-Za-z0-9_-]{16,64})\/trip\/([A-Za-z0-9_-]{1,64})\/upload\/(init|part|complete)$/);
+      if (mFamMp) {
+        if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
+        const fkey = mFamMp[1], tripId = mFamMp[2], step = mFamMp[3];
+        const rec = await readFamily(fkey);
+        if (!rec) return json({ ok: false, error: '가족 공유가 종료되었거나 없는 링크입니다' }, 404);
+        if (!(rec.trips || []).some(t => t && t.id === tripId)) return json({ ok: false, error: '이 여행은 가족 공유에 없습니다' }, 404);
+        if (step === 'init' && request.method === 'POST') {
+          const r = await mpInit(tripId, request);
+          if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+          return json(r);
+        }
+        if (step === 'part' && (request.method === 'PUT' || request.method === 'POST')) {
+          const key = url.searchParams.get('key') || '';
+          if (!key.startsWith(`trips/${tripId}/`)) return json({ ok: false, error: 'bad key' }, 400);
+          const r = await mpPart(key, url.searchParams.get('uploadId') || '', url.searchParams.get('part'), request);
+          if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+          return json(r);
+        }
+        if (step === 'complete' && request.method === 'POST') {
+          const body = await readBody(request);
+          if (!body) return json({ ok: false, error: 'bad body' }, 400);
+          if (!String(body.key || '').startsWith(`trips/${tripId}/`)) return json({ ok: false, error: 'bad key' }, 400);
+          const r = await mpComplete(body);
+          if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+          return json(r);
+        }
+      }
+
       /* 가족 화면의 여행 안에서 — 목록·올리기·준비물 (그 여행이 스냅샷에 있을 때만) */
       const mFamTrip = path.match(/^\/family\/([A-Za-z0-9_-]{16,64})\/trip\/([A-Za-z0-9_-]{1,64})\/(list|upload|packing)$/);
       if (mFamTrip) {
@@ -725,9 +852,10 @@ export default {
 
         /* 사진·영상 올리기 — 삭제는 없습니다 */
         if (action === 'upload' && request.method === 'POST') {
-          const type = request.headers.get('Content-Type') || 'application/octet-stream';
+          const name = safeName(url.searchParams.get('name'));
+          const type = typeOf(request.headers.get('Content-Type'), name);
           if (!/^(image|video)\//i.test(type)) return json({ ok: false, error: '사진·영상만 올릴 수 있습니다' }, 415);
-          const res = await putFile(tripId, safeName(url.searchParams.get('name')), request);
+          const res = await putFile(tripId, name, request);
           if (res.err) return json({ ok: false, error: res.err }, res.status || 400);
           return json(Object.assign({ ok: true }, res));
         }
@@ -870,6 +998,26 @@ export default {
         const res = await putFile(trip, safeName(url.searchParams.get('name')), request);
         if (res.err) return json({ ok: false, error: res.err }, res.status || 400);
         return json(Object.assign({ ok: true }, res));
+      }
+
+      /* --- 🎬 큰 동영상 — 멀티파트 업로드 (init → part×N → complete) --- */
+      if (path === '/upload/init' && request.method === 'POST') {
+        const trip = safeTrip(url.searchParams.get('trip'));
+        const r = await mpInit(trip, request);
+        if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+        return json(r);
+      }
+      if (path === '/upload/part' && (request.method === 'PUT' || request.method === 'POST')) {
+        const r = await mpPart(url.searchParams.get('key') || '', url.searchParams.get('uploadId') || '', url.searchParams.get('part'), request);
+        if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+        return json(r);
+      }
+      if (path === '/upload/complete' && request.method === 'POST') {
+        const body = await readBody(request);
+        if (!body) return json({ ok: false, error: 'bad body' }, 400);
+        const r = await mpComplete(body);
+        if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+        return json(r);
       }
 
       /* --- 파일 보기 --- */

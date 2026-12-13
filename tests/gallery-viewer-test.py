@@ -1,7 +1,8 @@
 """여행 앱 갤러리 — 바로 다중 선택 · 장소별 패널 · 댓글 · 좌우 슬라이드 뷰어 · 공유 버튼 검증.
 
 확인하는 것
-  1. `＋ 사진 추가` 버튼이 `#galFile`(accept=image/*, multiple)을 바로 열고, 🎬 보조 버튼은 `#galVideo`(video/*)를 염
+  1. `＋ 사진·영상` 버튼 하나가 `#galFile`(accept=image/*,video/*, multiple)을 바로 열고,
+     🎬 보조 버튼과 `#galVideo` 입력은 없음(사진·영상 한 버튼으로 통합)
   2. 사진 3장을 한 번에 올리면 `#galStatus`에 `올리는 중… n / 3`이 보이고, 끝나면 목록·토스트가 갱신됨
   3. 뷰어가 좌우 스와이프(마우스 드래그·터치)·가장자리 ‹ › · 키보드 ← → · Esc 로 연속 전환/닫기
   4. 뷰어 안 `＋` 버튼으로 사진을 추가하면, 뷰어를 닫지 않은 채 장 수가 늘어남
@@ -60,7 +61,7 @@ TRIP = {"id": "t1", "title": "[테스트] 갤러리 슬라이드", "start": "202
 BASE_ITEMS = [{"key": "t1/photo1.svg", "name": "photo1.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 1,
                "place": "하이원 리조트", "lat": 37.2204, "lng": 128.8166},
               {"key": "t1/photo2.svg", "name": "photo2.svg", "size": 2400, "type": "image/svg+xml", "uploaded": 2,
-               "place": "제천휴게소", "lat": 37.1500, "lng": 128.2000},
+               "place": "제천휴게소", "lat": 37.1500, "lng": 128.2000, "takenAt": "2026-12-13T15:00:00"},
               {"key": "t1/clip3.mp4", "name": "clip3.mp4", "size": 52000, "type": "video/mp4", "uploaded": 3,
                "place": "", "lat": None, "lng": None}]
 COLORS = ["#2563eb", "#dc2626", "#059669"]
@@ -69,8 +70,14 @@ ITEMS = [dict(x) for x in BASE_ITEMS]
 # 사진별 장소 오버라이드·댓글·빈 장소 패널 — 서버 meta/<trip>.json 흉내
 META = {"places": {}, "comments": {}, "customPlaces": ["정선 아리랑시장"]}
 UPLOAD_URLS = []
+UPLOAD_TYPES = []
 GEO_CALLS = []
 COMMENT_CALLS = []
+# 🎬 멀티파트(큰 동영상) 기록
+MP_INITS = []
+MP_PARTS = []
+MP_DONES = []
+MP_CHUNKS = {}
 
 
 JPG_1PX = base64.b64decode(
@@ -84,8 +91,13 @@ def reset_items():
     META["comments"].clear()
     META["customPlaces"][:] = ["정선 아리랑시장"]
     del UPLOAD_URLS[:]
+    del UPLOAD_TYPES[:]
     del GEO_CALLS[:]
     del COMMENT_CALLS[:]
+    del MP_INITS[:]
+    del MP_PARTS[:]
+    del MP_DONES[:]
+    MP_CHUNKS.clear()
 
 
 def eff_place(it):
@@ -175,6 +187,42 @@ def route_handler(route):
     method = route.request.method
     headers = {"Access-Control-Allow-Origin": "*", "Content-Type": "application/json; charset=utf-8"}
     q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    if "/upload/init" in url:
+        name = q.get("name", ["up.mp4"])[0]
+        typ = q.get("type", ["application/octet-stream"])[0]
+        key = "trips/t1/" + name
+        MP_CHUNKS[key] = {}
+        MP_INITS.append({"url": url, "name": name, "type": typ, "place": q.get("place", [""])[0],
+                         "lat": q.get("lat", [None])[0], "takenAt": q.get("takenAt", [""])[0], "key": key})
+        route.fulfill(status=200, headers=headers, body=json.dumps(
+            {"ok": True, "key": key, "uploadId": "up1", "chunk": 8 * 1024 * 1024, "type": typ}))
+        return
+    if "/upload/part" in url:
+        key = q.get("key", [""])[0]
+        part = int(q.get("part", ["0"])[0])
+        data = route.request.post_data_buffer or b""
+        MP_CHUNKS.setdefault(key, {})[part] = len(data)
+        MP_PARTS.append({"key": key, "part": part, "size": len(data),
+                         "type": (route.request.headers.get("content-type") or "")})
+        route.fulfill(status=200, headers=headers, body=json.dumps(
+            {"ok": True, "partNumber": part, "etag": "e%d" % part}))
+        return
+    if "/upload/complete" in url:
+        try:
+            body = json.loads(route.request.post_data or "{}")
+        except Exception:
+            body = {}
+        key = body.get("key", "")
+        total = sum(MP_CHUNKS.get(key, {}).values())
+        init = next((x for x in MP_INITS if x["key"] == key), {})
+        typ = init.get("type") or "video/mp4"
+        MP_DONES.append({"key": key, "parts": len(body.get("parts") or []), "size": total, "type": typ})
+        ITEMS.append({"key": key, "name": key.split("/")[-1], "size": total, "type": typ,
+                      "uploaded": int(time.time() * 1000), "place": init.get("place") or "",
+                      "lat": None, "lng": None})
+        route.fulfill(status=200, headers=headers, body=json.dumps(
+            {"ok": True, "key": key, "size": total, "type": typ}))
+        return
     if "/upload" in url:
         time.sleep(0.4)                      # 진행 표시(`올리는 중… n / 3`)를 눈으로 잡기 위해 조금 늦춤
         name = q.get("name", ["up.png"])[0]
@@ -182,7 +230,8 @@ def route_handler(route):
         lat = q.get("lat", [None])[0]
         lng = q.get("lng", [None])[0]
         UPLOAD_URLS.append(url)
-        ITEMS.append({"key": "t1/" + name, "name": name, "size": 900, "type": "image/png",
+        UPLOAD_TYPES.append({"name": name, "type": (route.request.headers.get("content-type") or "")})
+        ITEMS.append({"key": "t1/" + name, "name": name, "size": 900, "type": (route.request.headers.get("content-type") or "image/png"),
                       "uploaded": int(time.time() * 1000), "place": place,
                       "lat": float(lat) if lat else None, "lng": float(lng) if lng else None})
         route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True, "key": "t1/" + name}))
@@ -442,6 +491,35 @@ def vnav_layout(page):
     }""")
 
 
+def lock_ui(page):
+    """🔒 자물쇠 상태에서 갤러리 편집 버튼(이름 수정 ✏️·장소 삭제 🗑·사진 ×·＋ 장소)이 어떻게 그려지는지."""
+    return page.evaluate("""() => {
+      const btn = document.querySelector('[data-act="tab:lock"]');
+      const gedit = document.querySelector('.ghead .gedit'), gdel = document.querySelector('.ghead .gdel');
+      return {
+        lockBtn: btn ? btn.textContent.trim() : null,
+        lockAria: btn ? (btn.getAttribute('aria-label') || '') : '',
+        lockOn: btn ? btn.classList.contains('on') : null,
+        panels: document.querySelectorAll('.galpanel').length,
+        panelEdit: document.querySelectorAll('[data-act="gal:rename"]').length,
+        panelDel: document.querySelectorAll('[data-act="gal:rmplace"]').length,
+        geditText: gedit ? gedit.textContent.trim() : '',
+        geditAria: gedit ? (gedit.getAttribute('aria-label') || '') : '',
+        geditTitle: gedit ? (gedit.getAttribute('title') || '') : '',
+        gdelText: gdel ? gdel.textContent.trim() : '',
+        gdelAria: gdel ? (gdel.getAttribute('aria-label') || '') : '',
+        photoTotal: document.querySelectorAll('.grid3 .ph').length,
+        photoDel: document.querySelectorAll('.grid3 .ph .del').length,
+        addPlace: document.querySelectorAll('[data-act="gal:addplace"]').length,
+        addPhoto: document.querySelectorAll('.toolbar [data-act="gal:pick"]').length,
+        videoBtn: document.querySelectorAll('.toolbar [data-act="gal:pickvid"]').length,
+        settingsBtn: document.querySelectorAll('.toolbar [data-act="settings:open"]').length,
+        toolbar: Array.from(document.querySelectorAll('.toolbar .btn')).map(b => b.textContent.trim()),
+        renameSheet: !!document.querySelector('#layer .psheet'),
+      };
+    }""")
+
+
 def panels(page):
     return page.evaluate("""() => Array.from(document.querySelectorAll('.galpanel')).map(s => ({
       place: s.dataset.place,
@@ -545,6 +623,34 @@ def new_ctx(browser):
                                            "(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"))
 
 
+def mp4_bytes(iso6709=None, size=0):
+    """©xyz(ISO 6709 위치) 가 든 작은 MP4 더미 — 영상 GPS 파서·업로드 경로 검증용."""
+    body = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 8
+    if iso6709:
+        body += b"\x00\x00\x00\x24" + b"\xa9xyz" + iso6709.encode("ascii") + b"/\x00"
+    if size > len(body):
+        body += b"\x00" * (size - len(body))
+    return body
+
+
+def tmp_video(name="clip.mp4", iso6709=None, size=0, mtime=None):
+    p = os.path.join(tempfile.mkdtemp(), name)
+    with open(p, "wb") as f:
+        f.write(mp4_bytes(iso6709, size))
+    if mtime:
+        os.utime(p, (mtime, mtime))
+    return p
+
+
+def video_panels(page):
+    """장소 패널마다 사진·영상이 같이 들어 있는지 — data-id 의 확장자로 영상을 셉니다."""
+    return page.evaluate("""() => Array.from(document.querySelectorAll('.galpanel')).map(s => ({
+      place: s.dataset.place, count: s.querySelectorAll('.ph').length,
+      videos: Array.from(s.querySelectorAll('.ph')).filter(ph => /\\.(mp4|mov|m4v|webm|3gp|mkv)$/i.test(ph.dataset.id || '')).length,
+      badges: s.querySelectorAll('.vb').length,
+    }))""")
+
+
 def tmp_images(n):
     tmp = tempfile.mkdtemp()
     out = []
@@ -593,7 +699,8 @@ def run(pw, out):
       const f = document.getElementById('galFile'), g = document.getElementById('galVideo');
       return {
         fileAccept: f && f.getAttribute('accept'), fileMultiple: !!(f && f.multiple),
-        videoAccept: g && g.getAttribute('accept'), videoMultiple: !!(g && g.multiple),
+        videoInput: !!g,
+        viewerAccept: null,
         toolbar: Array.from(document.querySelectorAll('.toolbar .btn')).map(b => b.textContent.trim()),
         grid: document.querySelectorAll('.grid3 .ph').length,
         addPlace: !!document.querySelector('.toolbar [data-act="gal:addplace"]'),
@@ -605,6 +712,29 @@ def run(pw, out):
     # ⑭ 📍 장소 버튼 줄 · 패널 접기/펼치기 — 기본 모두 접힘 · 바로가기 토글 · 상단 고정(sticky)
     out["장소 버튼"] = placebar_state(page)
     page.screenshot(path=os.path.join(SHOTS, "gallery-place-default-closed.png"))
+
+    # 🔒 잠금 상태 — 장소 이름 수정(✏️)·장소 삭제(🗑)·사진별 삭제(×)·＋ 장소 가 하나도 그려지지 않아야 함
+    out["잠금 상태"] = lock_ui(page)
+    page.screenshot(path=os.path.join(SHOTS, "gallery-lock-locked.png"))
+    # 잠금 상태의 뷰어 — 사진 삭제(🗑)·장소 지정(📍)은 숨고, ＋ 추가·댓글·공유는 그대로
+    page.click('#galJumpBar .gjall')
+    page.wait_for_timeout(350)
+    page.click(".grid3 .ph")
+    page.wait_for_selector("#layer .viewer", timeout=4000)
+    page.wait_for_timeout(420)
+    out["잠금 뷰어"] = viewer_state(page)
+    page.screenshot(path=os.path.join(SHOTS, "gallery-lock-viewer.png"))
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(320)
+    # 이어지는 장소 버튼 검사가 기본(모두 접힘) 상태에서 시작하도록 다시 접어 둡니다
+    page.click('#galJumpBar .gjall')
+    page.wait_for_timeout(320)
+    # 🔓 탭 줄 오른쪽 자물쇠를 누르면 그 자리에서 편집 아이콘이 나타나야 함
+    page.click('[data-act="tab:lock"]')
+    page.wait_for_timeout(500)
+    out["잠금 해제"] = lock_ui(page)
+    out["잠금 해제 패널"] = panels(page)
+    page.screenshot(path=os.path.join(SHOTS, "gallery-lock-unlocked.png"))
     # 장소 버튼 → 그 장소만 펼치고 나머지는 접힘
     page.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
     page.wait_for_timeout(350)
@@ -684,7 +814,6 @@ def run(pw, out):
     page.evaluate("""() => { window.__picked = []; window.__oc = HTMLInputElement.prototype.click;
       HTMLInputElement.prototype.click = function(){ window.__picked.push(this.id); }; }""")
     page.click('.toolbar [data-act="gal:pick"]')
-    page.click('.toolbar [data-act="gal:pickvid"]')
     out["버튼이 연 input"] = page.evaluate("() => window.__picked")
     page.evaluate("() => { HTMLInputElement.prototype.click = window.__oc; }")
 
@@ -936,6 +1065,72 @@ def run(pw, out):
     out["역지오코딩 업로드"] = {"url": UPLOAD_URLS[-1] if UPLOAD_URLS else "", "geoNew": len(GEO_CALLS) - geo_before2,
                             "geoCall": GEO_CALLS[-1] if GEO_CALLS else "", "panels": panels(page)}
 
+    # ── 🎬 동영상 — 한 버튼으로 올리기 · GPS/시각으로 사진과 같은 장소 패널에 ──
+    vids_before = video_panels(page)
+    # ① GPS(©xyz) 가 든 영상 — 400m 안 사진의 장소(제천휴게소(점심))로 묶여 사진과 한 패널
+    page.evaluate("() => { document.getElementById('toasts').innerHTML = ''; }")
+    pv = tmp_video("gps-clip.mp4", iso6709="+37.1500+128.2000")
+    page.set_input_files("#galFile", [pv])
+    for _ in range(90):
+        if "1개 올렸습니다" in toast_text(page):
+            break
+        page.wait_for_timeout(120)
+    page.wait_for_timeout(700)
+    out["영상 GPS"] = {"panels": video_panels(page), "types": list(UPLOAD_TYPES), "before": vids_before,
+                    "toast": toast_text(page), "url": UPLOAD_URLS[-1] if UPLOAD_URLS else ""}
+    page.screenshot(path=os.path.join(SHOTS, "gallery-video-gps.png"))
+
+    # ② GPS 없는 영상 — 촬영 시각(±2시간)이 가까운 사진의 장소로 묶기
+    page.evaluate("() => { document.getElementById('toasts').innerHTML = ''; }")
+    ts = time.mktime(time.strptime("2026-12-13 15:30", "%Y-%m-%d %H:%M"))
+    pt = tmp_video("time-clip.mp4", mtime=ts)
+    page.set_input_files("#galFile", [pt])
+    for _ in range(90):
+        if "1개 올렸습니다" in toast_text(page):
+            break
+        page.wait_for_timeout(120)
+    page.wait_for_timeout(700)
+    out["영상 시각 매칭"] = {"panels": video_panels(page), "url": UPLOAD_URLS[-1] if UPLOAD_URLS else "",
+                         "types": list(UPLOAD_TYPES[-1:]), "toast": toast_text(page)}
+    page.screenshot(path=os.path.join(SHOTS, "gallery-video-time.png"))
+
+    # ③ 큰 동영상(9MB) — R2 멀티파트(init → part×2 → complete)
+    page.evaluate("() => { document.getElementById('toasts').innerHTML = ''; }")
+    big = tmp_video("big-clip.mp4", size=9 * 1024 * 1024)
+    page.set_input_files("#galFile", [big])
+    for _ in range(160):
+        if "1개 올렸습니다" in toast_text(page):
+            break
+        page.wait_for_timeout(150)
+    page.wait_for_timeout(900)
+    out["영상 멀티파트"] = {"init": list(MP_INITS), "parts": list(MP_PARTS), "done": list(MP_DONES),
+                       "panels": video_panels(page), "toast": toast_text(page)}
+    page.screenshot(path=os.path.join(SHOTS, "gallery-video-large.png"))
+
+    # ④ type 이 비어 오는 아이폰 MOV — 확장자로 video/quicktime 보정
+    page.evaluate("() => { document.getElementById('toasts').innerHTML = ''; }")
+    page.set_input_files("#galFile", [{"name": "iphone-clip.mov", "mimeType": "application/octet-stream",
+                                       "buffer": mp4_bytes()}])
+    for _ in range(90):
+        if "1개 올렸습니다" in toast_text(page):
+            break
+        page.wait_for_timeout(120)
+    page.wait_for_timeout(600)
+    out["MOV 타입 보정"] = {"types": list(UPLOAD_TYPES), "panels": video_panels(page), "toast": toast_text(page)}
+
+    # ⑤ 올릴 수 없는 파일 — 실패 사유가 토스트에 보여야 함(예전에는 조용히 실패)
+    page.evaluate("() => { document.getElementById('toasts').innerHTML = ''; }")
+    txtp = os.path.join(tempfile.mkdtemp(), "memo.txt")
+    with open(txtp, "w") as f:
+        f.write("not a photo")
+    page.set_input_files("#galFile", [txtp])
+    page.wait_for_timeout(1400)
+    out["지원 안 하는 파일"] = {"toast": toast_text(page)}
+
+    # 🔒 다시 잠그면 편집 아이콘이 그 자리에서 사라져야 함
+    page.click('[data-act="tab:lock"]')
+    page.wait_for_timeout(500)
+    out["다시 잠금"] = lock_ui(page)
     out["모바일 콘솔 오류"] = list(errors)
     ctx.close()
 
@@ -952,9 +1147,9 @@ def run(pw, out):
     seed_page(page2, with_state=False)
     open_gallery(page2, family=True, link=BASE + "?family=" + "A" * 22 + "&w=" + W)
     out["가족 화면"] = page2.evaluate("""() => {
-      const f = document.getElementById('galFile'), g = document.getElementById('galVideo');
+      const f = document.getElementById('galFile');
       return {fileAccept: f && f.getAttribute('accept'), fileMultiple: !!(f && f.multiple),
-              videoMultiple: !!(g && g.multiple),
+              videoInput: !!document.getElementById('galVideo'),
               toolbar: Array.from(document.querySelectorAll('.toolbar .btn')).map(b => b.textContent.trim()),
               delBtns: document.querySelectorAll('.grid3 .ph .del').length,
               addPlace: document.querySelectorAll('[data-act="gal:addplace"]').length,
@@ -1087,6 +1282,8 @@ def run(pw, out):
     page4.wait_for_selector('[data-act="tab:set"][data-tab="gallery"]', timeout=8000)
     page4.click('[data-act="tab:set"][data-tab="gallery"]')
     page4.wait_for_timeout(900)
+    page4.click('[data-act="tab:lock"]')      # ＋ 장소 는 잠금을 풀어야 보입니다
+    page4.wait_for_timeout(500)
     out["사진 0장"] = {"empty": page4.evaluate("() => !!document.querySelector('.empty')"),
                     "addPlace": page4.evaluate("() => !!document.querySelector('[data-act=\"gal:addplace\"]')"),
                     "jumpBar": page4.evaluate("() => !!document.getElementById('galJumpBar')")}
@@ -1178,6 +1375,7 @@ def comment_checks(out):
 
 def place_checks(out):
     init = out["장소 패널 초기"]
+    by2 = {p["place"]: p for p in out["잠금 해제 패널"]}
     names = [p["place"] for p in init]
     by = {p["place"]: p for p in init}
     ren = out["이름 수정 뒤"]
@@ -1204,9 +1402,9 @@ def place_checks(out):
             and [p["count"] for p in init] == [1, 1, 0, 1] and by["정선 아리랑시장"]["empty"]
             and "📍 하이원 리조트" in by["하이원 리조트"]["head"] and "1장" in by["하이원 리조트"]["head"],
         "패널에 장소·장수 표시(📍 … · N장)": all(p["head"].startswith("📍 ") for p in init),
-        "관리자만 ✏️·🗑 · 툴바 ＋ 장소": out["입력·버튼"]["addPlace"]
-            and all(by[n]["edit"] and by[n]["del"] for n in ["하이원 리조트", "제천휴게소", "정선 아리랑시장"])
-            and not by["위치 미분류"]["edit"] and not by["위치 미분류"]["del"],
+        "관리자만(잠금 해제 때) ✏️·🗑 · 툴바 ＋ 장소": out["잠금 해제"]["addPlace"] == 1
+            and all(by2[n]["edit"] and by2[n]["del"] for n in ["하이원 리조트", "제천휴게소", "정선 아리랑시장"])
+            and not by2["위치 미분류"]["edit"] and not by2["위치 미분류"]["del"],
         "✏️ 패널 이름 수정 → 모든 사진 place 갱신": "장소 이름 수정" in out["이름 수정 시트"]["text"]
             and "제천휴게소(점심)" in ren_names and "제천휴게소" not in ren_names
             and ren["meta"]["t1/photo2.svg"]["place"] == "제천휴게소(점심)",
@@ -1236,6 +1434,71 @@ def place_checks(out):
         "400m 안 장소 재사용 — 역지오코딩 안 부름": up["geoNew"] == 0 and up_by["제천휴게소(점심)"]["count"] == 2,
         "먼 곳 GPS → 역지오코딩 장소로 패널": geo["geoNew"] == 1 and geoq.get("place") == ["정선 아리랑시장"]
             and "lat=37.5" in geo["geoCall"] and "lon=127" in geo["geoCall"] and geo_by["정선 아리랑시장"]["count"] == 1,
+    }
+
+
+def lock_checks(out):
+    """🔒 잠금 상태 에서는 편집 버튼이 아예 없고, 🔓 잠금 해제 상태에서만 아이콘으로 보입니다."""
+    L = out["잠금 상태"]
+    V = out["잠금 뷰어"]
+    U = out["잠금 해제"]
+    R = out["다시 잠금"]
+    return {
+        "잠금 상태 — 장소 이름수정(✏️)·삭제(🗑) 버튼 없음": L["lockBtn"] == "🔒" and L["lockOn"] is False
+            and L["panels"] == 4 and L["panelEdit"] == 0 and L["panelDel"] == 0
+            and L["geditText"] == "" and L["gdelText"] == "",
+        "잠금 상태 — 사진별 ✕ 삭제 버튼 없음": L["photoTotal"] == 3 and L["photoDel"] == 0,
+        "잠금 상태 — ＋ 장소 도 숨김 · ＋ 사진·영상은 그대로": L["addPlace"] == 0
+            and L["addPhoto"] == 1 and L["videoBtn"] == 0 and L["settingsBtn"] == 1
+            and "＋ 사진·영상" in L["toolbar"] and "🎬" not in L["toolbar"] and "＋ 장소" not in L["toolbar"],
+        "잠금 상태 뷰어 — 삭제·장소 지정 숨김 · ＋·댓글·공유는 그대로": V["open"] and V["delDisplay"] == "none"
+            and V["placeDisplay"] == "none" and V["addAct"] == "gal:pick" and V["addBtn"] == "＋"
+            and V["cmt"].startswith("💬 댓글") and V["grid"] == 3,
+        "잠금 해제 — ✏️·🗑 아이콘만(글자 없음) · aria/title 유지": U["lockBtn"] == "🔓" and U["lockOn"] is True
+            and U["panelEdit"] == 3 and U["panelDel"] == 3
+            and U["geditText"] == "✏️" and U["gdelText"] == "🗑"
+            and U["geditAria"] == "장소 이름 수정" and U["geditTitle"] == "장소 이름 수정"
+            and U["gdelAria"] == "장소 패널 삭제" and "이름 수정" not in U["toolbar"],
+        "잠금 해제 — 사진별 ✕ 삭제 버튼 · ＋ 장소 보임": U["photoTotal"] == 3 and U["photoDel"] == 3
+            and U["addPlace"] == 1 and U["addPhoto"] == 1,
+        "다시 잠그면 편집 아이콘이 즉시 사라짐": R["lockOn"] is False and R["panelEdit"] == 0
+            and R["panelDel"] == 0 and R["photoDel"] == 0 and R["addPlace"] == 0
+            and R["photoTotal"] >= 1,
+    }
+
+
+def media_checks(out):
+    """🎬 동영상 — 한 버튼 업로드 · MIME 보정 · GPS/시각으로 사진과 한 장소 패널 · 큰 파일 멀티파트."""
+    g = out["영상 GPS"]
+    tch = out["영상 시각 매칭"]
+    mp = out["영상 멀티파트"]
+    mov = out["MOV 타입 보정"]
+    bad = out["지원 안 하는 파일"]
+    before = {p["place"]: p for p in g["before"]}
+    gps = {p["place"]: p for p in g["panels"]}
+    tmap = {p["place"]: p for p in tch["panels"]}
+    gq = urllib.parse.parse_qs(urllib.parse.urlparse(g["url"]).query)
+    tq = urllib.parse.parse_qs(urllib.parse.urlparse(tch["url"]).query)
+    big_init = (mp["init"] or [{}])[0]
+    parts = [p for p in mp["parts"] if p["key"] == big_init.get("key")]
+    done = (mp["done"] or [{}])[0]
+    sizes = sorted([p["size"] for p in parts])
+    return {
+        "영상 GPS(©xyz) → 400m 안 사진 장소 패널에 함께": gps.get("제천휴게소(점심)", {}).get("videos") == 1
+            and gps["제천휴게소(점심)"]["count"] == before["제천휴게소(점심)"]["count"] + 1
+            and urllib.parse.unquote(gq.get("place", [""])[0]) == "제천휴게소(점심)"
+            and gq.get("lat") == ["37.15"] and gq.get("lng") == ["128.2"]
+            and g["types"][-1]["type"] == "video/mp4",
+        "GPS 없는 영상 → 촬영 시각(±2시간) 가까운 사진 장소로": tmap.get("제천휴게소(점심)", {}).get("videos") == 2
+            and urllib.parse.unquote(tq.get("place", [""])[0]) == "제천휴게소(점심)"
+            and "lat" not in tq and tch["types"][-1]["type"] == "video/mp4",
+        "큰 동영상 9MB → 멀티파트 2조각(8MB+1MB) · 완료": big_init.get("type") == "video/mp4"
+            and len(parts) == 2 and sizes == [1024 * 1024, 8 * 1024 * 1024]
+            and done.get("parts") == 2 and done.get("size") == 9 * 1024 * 1024
+            and any(p["videos"] >= 1 for p in mp["panels"]),
+        "type 빈 MOV → video/quicktime 로 보냄": mov["types"][-1]["type"] == "video/quicktime",
+        "올릴 수 없는 파일 → 실패 사유 표시": "올리지 못했습니다" in bad["toast"]
+            and "사진·영상" in bad["toast"],
     }
 
 
@@ -1369,10 +1632,10 @@ def main():
     fam = out["가족 화면"]
     fam_after = out["가족 뷰어 추가"]
     checks = {
-        "galFile = accept image/* + multiple": inp["fileAccept"] == "image/*" and inp["fileMultiple"],
-        "galVideo = accept video/* + multiple": inp["videoAccept"] == "video/*" and inp["videoMultiple"],
-        "툴바에 ＋ 사진 추가 + 🎬": "＋ 사진 추가" in inp["toolbar"] and "🎬" in inp["toolbar"],
-        "＋ 사진 추가 → galFile, 🎬 → galVideo": out["버튼이 연 input"] == ["galFile", "galVideo"],
+        "galFile = accept image/*,video/* + multiple": inp["fileAccept"] == "image/*,video/*" and inp["fileMultiple"],
+        "🎬 보조 버튼·#galVideo 없음 · 툴바 ＋ 사진·영상": inp["videoInput"] is False
+            and "＋ 사진·영상" in inp["toolbar"] and "🎬" not in inp["toolbar"],
+        "＋ 사진·영상 → galFile 하나": out["버튼이 연 input"] == ["galFile"],
         "올리는 중… 1 / 3 표시": any("올리는 중" in s and "1 / 3" in s for s in ups["statusSeen"]),
         "올린 뒤 토스트 + 목록 6장": "3개 올렸습니다" in ups["toast"] and ups["grid"] == 6,
         "뷰어 1 / N": out["열림"]["count"] == "1 / %d" % n1 and out["열림"]["prevDisabled"] and not out["열림"]["nextDisabled"],
@@ -1397,7 +1660,8 @@ def main():
         "동영상에서 ‹ 로 이전": out["동영상 열림"]["vwrap"] and out["동영상에서 ‹"]["count"] == "2 / %d" % (n1 + 1),
         "뷰어에서 삭제 → 장 수·목록 감소": out["삭제"]["before"] == "1 / %d" % (n1 + 1)
             and out["삭제"]["state"]["count"] == "1 / %d" % n1 and out["삭제"]["grid"] == n1,
-        "가족 화면 같은 버튼": fam["fileAccept"] == "image/*" and fam["fileMultiple"] and "＋ 사진 추가" in fam["toolbar"] and fam["videoMultiple"],
+        "가족 화면 같은 버튼": fam["fileAccept"] == "image/*,video/*" and fam["fileMultiple"]
+            and "＋ 사진·영상" in fam["toolbar"] and fam["videoInput"] is False,
         "가족 삭제 버튼 숨김": fam["delBtns"] == 0 and out["가족 뷰어"]["delDisplay"] == "none",
         "가족 뷰어 ‹ › · 스와이프": out["가족 뷰어"]["count"] == "1 / 3" and out["가족 뷰어 다음"]["count"] == "2 / 3"
             and out["가족 뷰어 스와이프"]["count"] == "3 / 3",
@@ -1409,6 +1673,8 @@ def main():
     checks.update(share_checks(out))
     checks.update(comment_checks(out))
     checks.update(place_checks(out))
+    checks.update(lock_checks(out))
+    checks.update(media_checks(out))
     checks.update(panel_checks(out))
     print("\n--- checks ---")
     for k, v in checks.items():

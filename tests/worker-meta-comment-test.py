@@ -35,11 +35,31 @@ async () => {
   const worker = mod.default;
 
   class Bucket {
-    constructor() { this.map = new Map(); }
+    constructor() { this.map = new Map(); this.mps = new Map(); }
     async put(key, body, opts) {
-      const bytes = body instanceof ArrayBuffer ? new Uint8Array(body)
-        : body instanceof Uint8Array ? body : new TextEncoder().encode(String(body));
+      let bytes;
+      if (body && typeof body.getReader === 'function') {
+        /* 스트림(request.body)을 그대로 넘기는 업로드 — 조각을 모아 저장합니다 */
+        const chunks = [];
+        const rd = body.getReader();
+        for (;;) {
+          const s = await rd.read();
+          if (s.done) break;
+          chunks.push(new Uint8Array(s.value));
+        }
+        const len = chunks.reduce((n, c) => n + c.length, 0);
+        bytes = new Uint8Array(len);
+        let off = 0;
+        for (const c of chunks) { bytes.set(c, off); off += c.length; }
+      } else if (body instanceof ArrayBuffer) {
+        bytes = new Uint8Array(body);
+      } else if (body instanceof Uint8Array) {
+        bytes = body;
+      } else {
+        bytes = new TextEncoder().encode(String(body));
+      }
       this.map.set(key, { bytes, opts: opts || {} });
+      return { key, size: bytes.length };
     }
     async get(key) {
       const o = this.map.get(key);
@@ -51,6 +71,43 @@ async () => {
       };
     }
     async delete(key) { this.map.delete(key); }
+    /* 🎬 R2 멀티파트 업로드 흉내 — init → part → complete */
+    async createMultipartUpload(key, opts) {
+      const id = 'mp-' + (this.mps.size + 1);
+      this.mps.set(key + '|' + id, { key, opts: opts || {}, parts: new Map() });
+      return { key, uploadId: id, uploadPart: this._part.bind(this, key, id) };
+    }
+    _part(key, id, n, body) { return this.resumeMultipartUpload(key, id).uploadPart(n, body); }
+    resumeMultipartUpload(key, id) {
+      const st = this.mps.get(key + '|' + id);
+      const self = this;
+      return {
+        key, uploadId: id,
+        async uploadPart(n, body) {
+          if (!st) throw new Error('no upload');
+          let bytes;
+          if (body && typeof body.getReader === 'function') {
+            const chunks = []; const rd = body.getReader();
+            for (;;) { const s = await rd.read(); if (s.done) break; chunks.push(new Uint8Array(s.value)); }
+            const len = chunks.reduce((a, c) => a + c.length, 0); bytes = new Uint8Array(len);
+            let off = 0; for (const c of chunks) { bytes.set(c, off); off += c.length; }
+          } else if (body instanceof ArrayBuffer) bytes = new Uint8Array(body);
+          else bytes = new Uint8Array(body || []);
+          st.parts.set(Number(n), bytes);
+          return { partNumber: Number(n), etag: 'e' + n };
+        },
+        async complete(parts) {
+          if (!st) throw new Error('no upload');
+          const list = parts.slice().sort((a, b) => a.partNumber - b.partNumber);
+          const total = list.reduce((a, p) => a + (st.parts.get(p.partNumber) || []).length, 0);
+          const out = new Uint8Array(total);
+          let off = 0;
+          for (const p of list) { const b = st.parts.get(p.partNumber) || new Uint8Array(0); out.set(b, off); off += b.length; }
+          await self.put(key, out, st.opts);
+          return { key, size: total, httpMetadata: st.opts.httpMetadata };
+        },
+      };
+    }
     async list({ prefix }) {
       const objects = [];
       for (const [k, v] of this.map.entries()) {
@@ -168,6 +225,40 @@ async () => {
   check('공유 목록에 댓글 병합', ((r.json.items || [])[0].comments || []).length === 3, JSON.stringify((r.json.items || [])[0].comments));
   r = await post('/share/' + shareId + '/comment', { key: key1, author: '', text: '이름 없음' }, null);
   check('이름 없으면 400', r.status === 400, String(r.status));
+
+  // 9) 🎬 멀티파트(큰 동영상) · 스트리밍 저장 · MIME 보정
+  const mpi = await call('/upload/init?trip=t1&name=big.mp4&type=' + encodeURIComponent('video/mp4') + '&place=' + encodeURIComponent('하이원 리조트'), { method: 'POST' });
+  check('멀티파트 init — key·uploadId·chunk 8MB', mpi.status === 200 && !!mpi.json.uploadId
+    && String(mpi.json.key).indexOf('trips/t1/') === 0 && mpi.json.chunk === 8 * 1024 * 1024, JSON.stringify(mpi.json));
+  const mkey = mpi.json.key, muid = mpi.json.uploadId;
+  const chunkA = new Uint8Array(1024).fill(7), chunkB = new Uint8Array(512).fill(9);
+  const mp1 = await upload('/upload/part?key=' + encodeURIComponent(mkey) + '&uploadId=' + encodeURIComponent(muid) + '&part=1', chunkA, 'video/mp4');
+  const mp2 = await upload('/upload/part?key=' + encodeURIComponent(mkey) + '&uploadId=' + encodeURIComponent(muid) + '&part=2', chunkB, 'video/mp4');
+  check('멀티파트 part 1·2 — etag 돌려줌', mp1.status === 200 && !!mp1.json.etag && mp2.status === 200 && mp2.json.partNumber === 2, JSON.stringify([mp1.json, mp2.json]));
+  const mpc = await post('/upload/complete', { key: mkey, uploadId: muid, parts: [{ partNumber: 1, etag: mp1.json.etag }, { partNumber: 2, etag: mp2.json.etag }] });
+  check('멀티파트 complete — 합침 1536바이트·video/mp4', mpc.status === 200 && mpc.json.size === 1536 && mpc.json.type === 'video/mp4', JSON.stringify(mpc.json));
+  let ml = await call('/list?trip=t1');
+  const bigItem = (ml.json.items || []).filter(x => x.key === mkey)[0] || {};
+  check('목록에 큰 동영상 — type·size·장소 유지', bigItem.type === 'video/mp4' && bigItem.size === 1536 && bigItem.place === '하이원 리조트', JSON.stringify(bigItem));
+  const mpNo = await call('/upload/init?trip=t1&name=x.mp4', { method: 'POST', token: null });
+  check('토큰 없이 멀티파트 init → 401', mpNo.status === 401, String(mpNo.status));
+  check('스트리밍 업로드도 바이트 보존', B.map.get(key1).bytes.length === 5 && B.map.get(key1).bytes[4] === 5, String(B.map.get(key1).bytes.length));
+
+  // 가족·공유 멀티파트 + type 빈 파일(.mov) MIME 보정
+  const fi = await call('/family/' + famKey + '/trip/t1/upload/init?name=fam.mov&type=application/octet-stream', { method: 'POST', token: null });
+  check('가족 멀티파트 init — .mov → video/quicktime', fi.status === 200 && fi.json.type === 'video/quicktime' && String(fi.json.key).indexOf('trips/t1/') === 0, JSON.stringify(fi.json));
+  const fp = await upload('/family/' + famKey + '/trip/t1/upload/part?key=' + encodeURIComponent(fi.json.key) + '&uploadId=' + encodeURIComponent(fi.json.uploadId) + '&part=1', chunkA, 'video/quicktime', null);
+  const fc = await post('/family/' + famKey + '/trip/t1/upload/complete', { key: fi.json.key, uploadId: fi.json.uploadId, parts: [{ partNumber: 1, etag: fp.json.etag }] }, null);
+  check('가족 멀티파트 완료(토큰 없이)', fp.status === 200 && fc.status === 200 && fc.json.size === 1024, JSON.stringify(fc.json));
+  const fwrong = await upload('/family/' + famKey + '/trip/t1/upload/part?key=' + encodeURIComponent('trips/other/x.mp4') + '&uploadId=zz&part=1', chunkA, 'video/mp4', null);
+  check('가족 멀티파트 — 남의 여행 key 거부(400)', fwrong.status === 400, String(fwrong.status));
+  const si = await call('/share/' + shareId + '/upload/init?name=s.mp4&type=video/mp4', { method: 'POST', token: null });
+  check('공유 멀티파트 init', si.status === 200 && String(si.json.key).indexOf('trips/t1/') === 0, JSON.stringify(si.json));
+  const sp = await upload('/share/' + shareId + '/upload/part?key=' + encodeURIComponent(si.json.key) + '&uploadId=' + encodeURIComponent(si.json.uploadId) + '&part=1', chunkB, 'video/mp4', null);
+  const sc = await post('/share/' + shareId + '/upload/complete', { key: si.json.key, uploadId: si.json.uploadId, parts: [{ partNumber: 1, etag: sp.json.etag }] }, null);
+  check('공유 멀티파트 완료(토큰 없이)', sc.status === 200 && sc.json.size === 512, JSON.stringify(sc.json));
+  const fsmall = await upload('/family/' + famKey + '/trip/t1/upload?name=c.mov', bytes5, 'application/octet-stream', null);
+  check('가족 단일 업로드 — .mov type 보정', fsmall.status === 200 && fsmall.json.type === 'video/quicktime', JSON.stringify(fsmall.json));
 
   return out;
 }

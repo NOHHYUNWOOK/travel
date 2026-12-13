@@ -602,13 +602,16 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 .ghead .gp{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ghead .gp{ font-size:13.5px; font-weight:800; color:var(--ink); }
 .ghead .gn{ font-size:11.5px; color:var(--muted); font-weight:700; flex:0 0 auto; }
+/* 잠금을 풀었을 때만 보이는 아이콘 버튼(✏️·🗑) — 글자 없이 아이콘만, 누를 수 있는 크기는 유지 */
 .ghead .gedit{
-  margin-left:auto; font-size:11.5px; font-weight:700; color:#0b5d80; background:#eaf6fd;
-  border:1px solid #c6e8fa; border-radius:9px; padding:4px 8px; flex:0 0 auto;
+  margin-left:auto; font-size:12px; font-weight:700; color:#0b5d80; background:#eaf6fd;
+  border:1px solid #c6e8fa; border-radius:9px; padding:3px 7px; min-width:28px; flex:0 0 auto;
+  display:inline-flex; align-items:center; justify-content:center; line-height:1.45;
 }
 .ghead .gdel{
   font-size:12px; font-weight:800; color:#b42318; background:#fef3f2;
-  border:1px solid #fbd6d2; border-radius:9px; padding:4px 7px; flex:0 0 auto;
+  border:1px solid #fbd6d2; border-radius:9px; padding:3px 7px; min-width:28px; flex:0 0 auto;
+  display:inline-flex; align-items:center; justify-content:center; line-height:1.45;
 }
 .galpanel .grid3{ padding:10px 14px 6px; }
 .galpanel .gempty{ padding:10px 14px 14px; font-size:12.5px; color:#8395ab; }

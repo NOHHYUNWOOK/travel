@@ -55,9 +55,12 @@ wrangler secret put ALLOWED_ORIGIN   # https://nohhyunwook.github.io
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/health` | `{ ok:true, bucket:true, auth:true, share:true, family:true, meta:true }` |
+| GET | `/health` | `{ ok:true, bucket:true, auth:true, share:true, family:true, meta:true, multipart:true }` |
 | GET | `/list?trip=<여행ID>` | `{ ok:true, items:[{key,name,size,type,uploaded,place,lat,lng,takenAt,comments}], customPlaces:[] }` |
-| POST | `/upload?trip=<여행ID>&name=<파일명>&lat=&lng=&place=&takenAt=` | body=파일 원본, `Content-Type` 그대로. 위치·장소·촬영시각은 R2 `customMetadata` 에 남습니다 |
+| POST | `/upload?trip=<여행ID>&name=<파일명>&lat=&lng=&place=&takenAt=` | body=파일 원본(**스트림 그대로** R2 로), `Content-Type` 그대로. 위치·장소·촬영시각은 R2 `customMetadata` 에 남습니다 |
+| POST | `/upload/init?trip=&name=&type=` | **큰 동영상** 멀티파트 시작 → `{ ok:true, key, uploadId, chunk:8388608 }` (8MB 조각) |
+| PUT/POST | `/upload/part?key=&uploadId=&part=<n>` | 조각 body → `{ ok:true, partNumber, etag }` |
+| POST | `/upload/complete` | body `{ key, uploadId, parts:[{partNumber,etag}] }` → R2 에서 합침 |
 | GET | `/file/<key>?token=<토큰>` | 파일 스트리밍(이미지 `<img>` 용) |
 | DELETE | `/object?key=<key>` | 삭제 |
 | POST | `/meta?trip=<여행ID>` | **관리자 전용** — 장소 지정·패널 관리 (아래 4-2) |
@@ -73,6 +76,7 @@ wrangler secret put ALLOWED_ORIGIN   # https://nohhyunwook.github.io
 | GET | `/share/<shareId>` | 불필요 | `{ ok:true, tripId, updatedAt, packingUpdatedAt, trip }` |
 | GET | `/share/<shareId>/list` | 불필요 | 그 여행 폴더(`trips/<tripId>/`)의 사진 목록 — 장소·댓글 합쳐서 |
 | POST | `/share/<shareId>/upload?name=<파일명>&lat=&lng=&place=&takenAt=` | 불필요 | 사진·영상만 그 여행 폴더로 업로드 |
+| POST | `/share/<shareId>/upload/init·part·complete` | 불필요 | 큰 동영상 멀티파트(`key` 는 `trips/<그 여행>/` 안만) |
 | POST | `/share/<shareId>/comment` | 불필요 | 댓글 `{ key, author, text }` (삭제는 관리자만) |
 | POST | `/share/<shareId>/packing` | 불필요 | 가족이 고친 준비물 반영 `{ items:[{id,pack}], packExtra, packCheck }` |
 | GET | `/sharesub/<shareId>/file/<key>` | 불필요 | 파일 — `<key>` 가 `trips/<tripId>/` 로 시작할 때만 |
@@ -91,6 +95,7 @@ wrangler secret put ALLOWED_ORIGIN   # https://nohhyunwook.github.io
 | GET | `/family/<familyKey>` | 불필요 | `{ ok:true, updatedAt, packingUpdatedAt, trips:[...] }` |
 | GET | `/family/<familyKey>/trip/<tripId>/list` | 불필요 | 그 여행 폴더(`trips/<tripId>/`)의 사진 목록 — 장소·댓글 합쳐서 |
 | POST | `/family/<familyKey>/trip/<tripId>/upload?name=<파일명>&lat=&lng=&place=&takenAt=` | 불필요 | 사진·영상만 그 여행 폴더로 업로드 |
+| POST | `/family/<familyKey>/trip/<tripId>/upload/init·part·complete` | 불필요 | 큰 동영상 멀티파트(`key` 는 `trips/<그 여행>/` 안만) |
 | POST | `/family/<familyKey>/trip/<tripId>/comment` | 불필요 | 댓글 `{ key, author, text }` (삭제는 관리자만) |
 | POST | `/family/<familyKey>/trip/<tripId>/packing` | 불필요 | 가족이 고친 준비물 반영 `{ items:[{id,pack}], packExtra, packCheck }` |
 | GET | `/family/<familyKey>/trip/<tripId>/file/<key>` | 불필요 | 파일 — `<key>` 가 `trips/<tripId>/` 로 시작할 때만 |

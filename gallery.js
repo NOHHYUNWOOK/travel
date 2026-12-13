@@ -14,6 +14,16 @@
   function fam() { const F = T().FAM; return !!(F && F.key && F.worker); }
   /* 손님 모드(공유·가족 공유)에서는 사진 삭제가 없습니다 */
   function guest() { return shared() || fam(); }
+  /* 🔒 상단 자물쇠(🔒 탭 줄 맨 오른쪽)가 풀린 동안에만 갤러리의 편집 버튼을 그립니다.
+     잠금 상태에서는 사진 보기·올리기(＋ 사진 추가·🎬)·공유·댓글만 되고,
+     장소 이름 수정(✏️)·장소 삭제(🗑)·사진별 삭제(×)·장소 지정(📍)·＋ 장소 는 화면에 없습니다.
+     가족·공유 화면도 편집 없음(같은 false). */
+  function editOn() {
+    const S = T();
+    if (!S || guest()) return false;
+    return typeof S.lockOpen === 'function' ? !!S.lockOpen('gallery') : true;
+  }
+  function lockedToast() { toast('🔒 잠금 상태입니다 — 탭 줄 오른쪽 자물쇠(🔒)를 누르면 편집할 수 있습니다', { ms: 3400 }); }
   function sid() { return T().SHARE.id; }
   function fkey() { return T().FAM.key; }
   function trip() { const s = T(); return s.ST.trips.find(t => t.id === s.UI.tripId) || null; }
@@ -37,10 +47,27 @@
     return shared() ? base() + '/share/' + encodeURIComponent(sid()) + '/list'
       : base() + '/list?trip=' + encodeURIComponent(tripId);
   }
+  function upBase(tripId) {
+    if (fam()) return base() + '/family/' + encodeURIComponent(fkey()) + '/trip/' + encodeURIComponent(tripId) + '/upload';
+    return shared() ? base() + '/share/' + encodeURIComponent(sid()) + '/upload'
+      : base() + '/upload';
+  }
   function uploadUrl(tripId, name) {
-    if (fam()) return base() + '/family/' + encodeURIComponent(fkey()) + '/trip/' + encodeURIComponent(tripId) + '/upload?name=' + encodeURIComponent(name);
-    return shared() ? base() + '/share/' + encodeURIComponent(sid()) + '/upload?name=' + encodeURIComponent(name)
-      : base() + '/upload?trip=' + encodeURIComponent(tripId) + '&name=' + encodeURIComponent(name);
+    return upBase(tripId) + (fam() || shared() ? '?name=' : '?trip=' + encodeURIComponent(tripId) + '&name=') + encodeURIComponent(name);
+  }
+  /* 멀티파트(큰 동영상) — /upload/init · /upload/part · /upload/complete */
+  function mpUrl(tripId, step, extra) {
+    const q = [];
+    if (!fam() && !shared()) q.push('trip=' + encodeURIComponent(tripId));
+    return upBase(tripId) + '/' + step + '?' + q.concat(extra || []).join('&');
+  }
+  function geoQuery(geo) {
+    if (!geo) return '';
+    let q = '';
+    if (typeof geo.lat === 'number' && typeof geo.lng === 'number') q += '&lat=' + geo.lat + '&lng=' + geo.lng;
+    if (geo.place) q += '&place=' + encodeURIComponent(geo.place);
+    if (geo.takenAt) q += '&takenAt=' + encodeURIComponent(geo.takenAt);
+    return q;
   }
   function fileUrl(tripId, key) {
     if (fam()) return base() + '/family/' + encodeURIComponent(fkey()) + '/trip/' + encodeURIComponent(tripId) + '/file/' + encKey(key);
@@ -56,6 +83,16 @@
   }
   /* 📍 장소 지정 — 관리자(앱)만. 가족·공유 링크에는 이 경로를 쓰지 않습니다 */
   function metaUrl(tripId) { return base() + '/meta?trip=' + encodeURIComponent(tripId); }
+  /* 업로드 응답 — 실패하면 HTTP 상태와 서버 안내를 함께 돌려줍니다 */
+  async function jsonOf(r) {
+    let j = null;
+    try { j = await r.json(); } catch (e) { j = null; }
+    if (!r.ok || !j || j.ok === false) {
+      const why = String((j && j.error) || ('HTTP ' + r.status));
+      throw new Error(/HTTP\s*\d/.test(why) ? why : (why + ' (HTTP ' + r.status + ')'));
+    }
+    return j;
+  }
   async function postJson(url, body, method) {
     const r = await fetch(url, {
       method: method || 'POST',
@@ -67,7 +104,24 @@
     if (!r.ok || !j || j.ok === false) throw new Error((j && j.error) || ('HTTP ' + r.status));
     return j;
   }
-  function isVideo(p) { return /^video\//.test(p.type || '') || /\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(p.name || ''); }
+  function isVideo(p) { return /^video\//.test(p.type || '') || /\.(mp4|mov|m4v|webm|avi|mkv|3gp)$/i.test(p.name || ''); }
+  /* ➕ 한 버튼으로 사진·영상을 함께 고르므로, 폰이 type 을 비워 보낼 때 확장자로 MIME 을 보정합니다 */
+  const EXT_MIME = {
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+    heic: 'image/heic', heif: 'image/heif', avif: 'image/avif',
+    mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/x-m4v', webm: 'video/webm',
+    '3gp': 'video/3gpp', mkv: 'video/x-matroska', avi: 'video/x-msvideo',
+  };
+  function mimeOf(file) {
+    let t = String((file && file.type) || '').toLowerCase().split(';')[0].trim();
+    if (/^(image|video)\//.test(t)) return t;
+    const e = (String((file && file.name) || '').match(/\.([a-z0-9]+)$/i) || [, ''])[1].toLowerCase();
+    return EXT_MIME[e] || t || 'application/octet-stream';
+  }
+  /* 🎬 이 크기를 넘는 파일은 R2 멀티파트로 8MB 씩 나눠 올립니다(Worker 메모리·요청 한도 회피) */
+  const MP_MIN = 8 * 1024 * 1024;
+  /* 영상에 GPS 가 없을 때 — 촬영·업로드 시각이 이만큼 가까운 사진의 장소로 함께 묶습니다 */
+  const NEAR_TIME_MS = 2 * 60 * 60 * 1000;
   /* 공유할 파일의 확장자 — 받아 온 Blob 의 Content-Type 을 우선합니다 */
   function extFor(type) {
     return ({
@@ -207,6 +261,63 @@
     } catch (e) { return null; }
   }
 
+  /* ---------------- 🎬 동영상 GPS(MP4/MOV 의 ©xyz · ISO 6709) --------------
+     아이폰 MOV·안드로이드 MP4 는 moov 안 udta 에 위치를 넣기도 합니다. 파일 앞·뒤 512KB 만 훑어
+     `©xyz` 표시 뒤의 `+37.2204+128.8166/` 같은 ISO 6709 문자열을 찾습니다. */
+  function findIso6709(buf) {
+    try {
+      const u = new Uint8Array(buf), n = u.length;
+      for (let i = 0; i + 4 < n; i++) {
+        if (!(u[i] === 0xA9 && u[i + 1] === 0x78 && u[i + 2] === 0x79 && u[i + 3] === 0x7A)) continue;
+        let s = '';
+        for (let k = i + 4; k < Math.min(n, i + 68); k++) s += String.fromCharCode(u[k]);
+        const m = s.match(/([+-]\d{1,3}(?:\.\d+)?)([+-]\d{1,3}(?:\.\d+)?)/);
+        if (!m) continue;
+        const lat = Number(m[1]), lng = Number(m[2]);
+        if (isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+          && !(Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6)) return { lat: lat, lng: lng };
+      }
+      return null;
+    } catch (e) { return null; }
+  }
+  async function readVideoGeo(file) {
+    try {
+      if (!/^video\//i.test(mimeOf(file))) return null;
+      const size = Number(file.size) || 0;
+      const head = Math.min(size, 512 * 1024);
+      let hit = findIso6709(await file.slice(0, head).arrayBuffer());
+      if (!hit && size > head) {
+        const tail = Math.min(size - head, 512 * 1024);
+        hit = findIso6709(await file.slice(size - tail).arrayBuffer());
+      }
+      return hit;
+    } catch (e) { return null; }
+  }
+  /* 영상 기준 시각 — 파일 수정 시각(폰에서 찍은 시각) */
+  function videoStamp(f) { const t = Number(f && f.lastModified); return isFinite(t) && t > 0 ? t : Date.now(); }
+  /* 사진 기준 시각 — 촬영시각(takenAt) → 업로드 시각 */
+  function photoStamp(p) {
+    const t = Date.parse(String((p && p.takenAt) || ''));
+    if (isFinite(t) && t > 0) return t;
+    const c = p && p.created;
+    if (typeof c === 'number' && c > 0) return c;
+    const d = Date.parse(String(c || ''));
+    return isFinite(d) ? d : 0;
+  }
+  /* ±win 안에서 시각이 가장 가까운, 장소가 있는 사진의 장소 — 영상이 「위치 미분류」로 따로 떨어지지 않게 */
+  function nearTimePlace(tripId, ts, win) {
+    const list = G.cache[tripId] || [];
+    let best = '', bd = win + 1;
+    list.forEach(p => {
+      if (!p.place) return;
+      const t = photoStamp(p);
+      if (!t) return;
+      const d = Math.abs(t - ts);
+      if (d <= win && d < bd) { bd = d; best = p.place; }
+    });
+    return best;
+  }
+
   /* ---------------- IndexedDB (로컬 미리보기) ---------------- */
   function idb() {
     return new Promise((res, rej) => {
@@ -329,40 +440,86 @@
     const ad = document.querySelector('#layer .viewer .vadd');
     if (ad) ad.classList.toggle('busy', !!msg);
   }
+  /* 작은 파일 — 한 번에 PUT (Worker 가 body 스트림을 R2 에 그대로 넘깁니다) */
+  async function putSingle(tripId, name, blob, mime, geo) {
+    const r = await fetch(uploadUrl(tripId, name) + geoQuery(geo), {
+      method: 'POST', headers: Object.assign(authHeaders(), { 'Content-Type': mime }), body: blob,
+    });
+    return jsonOf(r);
+  }
+  /* 큰 동영상 — 8MB 씩 나눠 올리고 R2 에서 합칩니다(init → part×N → complete) */
+  async function putMultipart(tripId, name, blob, mime, geo) {
+    const j0 = await jsonOf(await fetch(
+      mpUrl(tripId, 'init', ['name=' + encodeURIComponent(name), 'type=' + encodeURIComponent(mime)]) + geoQuery(geo),
+      { method: 'POST', headers: authHeaders() }));
+    const key = String(j0.key || ''), uploadId = String(j0.uploadId || '');
+    if (!key || !uploadId) throw new Error('멀티파트 업로드를 시작하지 못했습니다');
+    const chunk = Math.max(1024 * 1024, Number(j0.chunk) || MP_MIN);
+    const parts = [];
+    for (let off = 0, i = 1; off < blob.size; off += chunk, i++) {
+      setStatus('올리는 중… ' + name + ' · ' + Math.min(99, Math.round(off / Math.max(1, blob.size) * 100)) + '%');
+      const j = await jsonOf(await fetch(mpUrl(tripId, 'part', ['key=' + encodeURIComponent(key), 'uploadId=' + encodeURIComponent(uploadId), 'part=' + i]), {
+        method: 'PUT', headers: Object.assign(authHeaders(), { 'Content-Type': mime }),
+        body: blob.slice(off, Math.min(blob.size, off + chunk)),
+      }));
+      parts.push({ partNumber: j.partNumber || i, etag: j.etag });
+    }
+    return jsonOf(await fetch(mpUrl(tripId, 'complete'), {
+      method: 'POST', headers: Object.assign(authHeaders(), { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ key: key, uploadId: uploadId, parts: parts }),
+    }));
+  }
   async function addFiles(fileList) {
     const t = trip(); if (!t) return;
     const files = Array.prototype.slice.call(fileList || []);
     if (!files.length) return;
-    let n = 0, fail = 0;
+    let n = 0, fail = 0, firstErr = '';
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       setStatus('올리는 중… ' + (i + 1) + ' / ' + files.length + ' · ' + (f.name || ''));
       try {
-        let blob = f, name = f.name || ('photo' + Date.now());
-        /* ① 압축 전에 원본 EXIF 의 GPS·촬영시각을 먼저 읽습니다 (캔버스를 거치면 사라짐) */
+        let blob = f, mime = mimeOf(f), name = f.name || ('photo' + Date.now());
+        const img = /^image\//i.test(mime) && !/gif|svg/i.test(mime);
+        const vid = /^video\//i.test(mime);
+        if (!img && !vid) throw new Error('사진·영상 파일이 아닙니다 (' + (mime || '형식 없음') + ')');
         let geo = null;
-        if (/^image\//i.test(f.type || '') && !/gif|svg/i.test(f.type || '')) {
+        if (img) {
+          /* ① 압축 전에 원본 EXIF 의 GPS·촬영시각을 먼저 읽습니다 (캔버스를 거치면 사라짐) */
           const ex = await readExif(f);
-          if (ex && typeof ex.lat === 'number' && typeof ex.lng === 'number') {
+          /* 0,0 은 위치 정보가 없는 사진 — 헛된 0,0 을 저장하지 않습니다 */
+          if (ex && typeof ex.lat === 'number' && typeof ex.lng === 'number'
+            && !(Math.abs(ex.lat) < 1e-6 && Math.abs(ex.lng) < 1e-6)) {
             geo = { lat: ex.lat, lng: ex.lng, takenAt: ex.takenAt || '', place: '' };
             geo.place = nearPlace(t.id, geo.lat, geo.lng) || await revGeo(geo.lat, geo.lng);
           }
-        }
-        if (/^image\//.test(f.type) && !/gif|svg/i.test(f.type)) {
           const c = await compress(f);
           blob = c.blob;
+          mime = c.ext === 'webp' ? 'image/webp' : 'image/jpeg';
           name = name.replace(/\.[^.]+$/, '') + '.' + c.ext;
+        } else {
+          /* ② 동영상 — 파일 안 GPS(©xyz), 없으면 촬영 시각이 가까운 사진의 장소로 함께 묶습니다 */
+          const g = await readVideoGeo(f);
+          if (g) {
+            geo = { lat: g.lat, lng: g.lng, takenAt: '', place: '' };
+            geo.place = nearPlace(t.id, geo.lat, geo.lng) || await revGeo(geo.lat, geo.lng);
+          } else {
+            const np = nearTimePlace(t.id, videoStamp(f), NEAR_TIME_MS);
+            if (np) geo = { lat: null, lng: null, takenAt: '', place: np };
+          }
         }
         if (on()) {
-          let u = uploadUrl(t.id, name);
-          if (geo) u += '&lat=' + geo.lat + '&lng=' + geo.lng + '&place=' + encodeURIComponent(geo.place || '') + '&takenAt=' + encodeURIComponent(geo.takenAt || '');
-          const r = await fetch(u, {
-            method: 'POST', headers: Object.assign(authHeaders(), { 'Content-Type': blob.type || 'application/octet-stream' }), body: blob,
-          });
-          if (!r.ok) throw new Error('HTTP ' + r.status);
+          if (blob.size > MP_MIN) await putMultipart(t.id, name, blob, mime, geo);
+          else {
+            try { await putSingle(t.id, name, blob, mime, geo); }
+            catch (e) {
+              /* 한 번에 보내다 한도(413·메모리)에 걸리면 나눠서 다시 */
+              if (/413|1102|too large|너무 큽|memory|out of/i.test(String((e && e.message) || e))) await putMultipart(t.id, name, blob, mime, geo);
+              else throw e;
+            }
+          }
         } else {
           await idbPut({
-            id: 'p' + Date.now() + Math.random().toString(36).slice(2, 6), tripId: t.id, name: name, type: blob.type, blob: blob,
+            id: 'p' + Date.now() + Math.random().toString(36).slice(2, 6), tripId: t.id, name: name, type: mime, blob: blob,
             created: Date.now(), place: geo ? (geo.place || '') : '', lat: geo ? geo.lat : null, lng: geo ? geo.lng : null,
             takenAt: geo ? geo.takenAt : '', comments: [],
           });
@@ -370,11 +527,12 @@
         n++;
       } catch (e) {
         fail++;
-        console.warn('[gallery] upload failed', f.name, e);
+        if (!firstErr) firstErr = ((f && f.name) ? f.name + ' — ' : '') + String((e && e.message) || e);
+        console.warn('[gallery] upload failed', f && f.name, e);
       }
     }
     G.cache[t.id] = null; delete G.cache[t.id];
-    if (on()) await load(t.id); else { await load(t.id); }
+    await load(t.id);
     setStatus('');
     /* 뷰어를 열어 둔 채 올렸으면 그 자리에서 목록을 따라오게 — 지금 보던 사진은 유지하고 장 수만 갱신 */
     if (G.viewer && G.viewer.trip.id === t.id) {
@@ -383,7 +541,12 @@
       else { G.viewer.idx = Math.max(0, Math.min(G.viewer.idx, ps.length - 1)); drawViewer(0); }
     }
     repaint();
-    toast(fail ? (n + '개 올림 · ' + fail + '개 실패') : (n + '개 올렸습니다'), { ms: 2600 });
+    if (fail) {
+      const msg = n ? (n + '개 올림 · ' + fail + '개 실패 — ' + firstErr) : (fail + '개 올리지 못했습니다 — ' + firstErr);
+      toast(msg, { ms: 6000 });
+    } else {
+      toast(n + '개 올렸습니다', { ms: 2600 });
+    }
   }
 
   /* ---------------- 장소별 패널·썸네일 ---------------- */
@@ -409,7 +572,7 @@
     return '<div class="ph" data-act="gal:view" data-id="' + esc2(p.id) + '" data-place="' + esc2(placeOf(p)) + '">' + thumb +
       (vid ? '<span class="vb">▶ 동영상</span>' : '') +
       (n ? '<span class="cbdg" aria-label="댓글 ' + n + '개">💬 ' + n + '</span>' : '') +
-      (guest() ? '' : '<button class="del" data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">✕</button>') + '</div>';
+      (editOn() ? '<button class="del" data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">✕</button>' : '') + '</div>';
   }
   function panelGroups(photos, custom) {
     const groups = groupPhotos(photos);
@@ -423,10 +586,11 @@
     const t = trip();
     const st = uiState(t);
     return panelGroups(photos, t ? G.places[t.id] : []).map(g => {
-      /* 장소 이름 수정·패널 추가/삭제는 관리자(본인 앱)만 — 가족·공유 화면에는 그리지 않습니다 */
-      const acts = (!guest() && g.place !== NO_PLACE)
-        ? '<button class="gedit" data-act="gal:rename" data-place="' + esc2(g.place) + '" aria-label="장소 이름 수정">✏️ 이름 수정</button>' +
-          '<button class="gdel" data-act="gal:rmplace" data-place="' + esc2(g.place) + '" aria-label="장소 패널 삭제">🗑</button>'
+      /* 장소 이름 수정·패널 추가/삭제는 잠금 해제된 관리자 화면만 — 가족·공유 화면과 잠금 상태에는 그리지 않습니다.
+         편집 모드에서는 글자 없이 아이콘(✏️ · 🗑)만 보이고, 설명은 aria-label·title 로 남깁니다. */
+      const acts = (editOn() && g.place !== NO_PLACE)
+        ? '<button class="gedit" data-act="gal:rename" data-place="' + esc2(g.place) + '" aria-label="장소 이름 수정" title="장소 이름 수정">✏️</button>' +
+          '<button class="gdel" data-act="gal:rmplace" data-place="' + esc2(g.place) + '" aria-label="장소 패널 삭제" title="장소 패널 삭제">🗑</button>'
         : '';
       const open = panelOpen(st, g.place);
       /* 제목 줄(📍 장소명 · N장)을 누르면 그 패널만 접히고 펼쳐집니다 — ▾ 펼침 / ▸ 접힘 */
@@ -568,17 +732,15 @@
       : '<div class="notice"><div><b>R2 미설정</b> — 지금 올리는 사진은 <b>이 기기에만</b> 저장됩니다. ⚙ 설정에서 Worker 주소·토큰을 넣으면 폰·PC에서 함께 봅니다.</div></div>';
     const hasPanels = !!(photos.length || (G.places[t.id] || []).length);
     const grid = hasPanels ? panelsHtml(photos) : '<div class="empty" style="margin:12px"><span class="big">📷</span><p>' + (G.loading[t.id] ? '사진을 불러오는 중…' : (sh ? '아직 사진이 없습니다.<br>가족이 찍은 사진·영상을 여기서 바로 올려 보세요.' : '아직 사진이 없습니다.<br>여행 중 찍은 사진·영상을 올려 보세요.')) + '</p>' +
-      '<button class="btn primary" data-act="gal:pick">＋ 사진 추가</button></div>';
+      '<button class="btn primary" data-act="gal:pick">＋ 사진·영상</button></div>';
     return '<div class="toolbar"><div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' + esc2(G.status || ('사진 ' + photos.length + '장')) + '</span></div>' +
       (sh ? '' : '<button class="btn ghost sm" data-act="settings:open">⚙️ R2 설정</button>') +
-      (sh ? '' : '<button class="btn ghost sm" data-act="gal:addplace" title="장소 패널 추가" aria-label="장소 패널 추가">＋ 장소</button>') +
-      '<button class="btn primary sm" data-act="gal:pick">＋ 사진 추가</button>' +
-      '<button class="btn ghost sm galvid" data-act="gal:pickvid" aria-label="동영상 추가" title="동영상 추가">🎬</button></div>' +
+      ((sh || !editOn()) ? '' : '<button class="btn ghost sm" data-act="gal:addplace" title="장소 패널 추가" aria-label="장소 패널 추가">＋ 장소</button>') +
+      '<button class="btn primary sm" data-act="gal:pick" title="사진·영상 추가" aria-label="사진·영상 추가">＋ 사진·영상</button></div>' +
       (hasPanels ? jumpBarHtml(photos) : '') +
       '<div class="tabbody"><div class="card gal">' + notice + grid + '</div>' +
       /* 사진은 accept=image/* 로 두어 누르자마자 폰 갤러리(포토피커) 다중 선택이 바로 열립니다. 동영상은 🎬 보조 버튼으로 */
-      '<input type="file" id="galFile" accept="image/*" multiple hidden>' +
-      '<input type="file" id="galVideo" accept="video/*" multiple hidden>' +
+      '<input type="file" id="galFile" accept="image/*,video/*" multiple hidden>' +
       '<div style="display:flex;align-items:center;gap:8px;margin:20px 2px 8px"><h3 style="font-size:15px">일정</h3>' +
       '<span style="font-size:12px;color:#93a3b8">사진을 보면서 일정·구분·항목을 같이 봅니다</span></div>' +
       window.__travel.refTable(t) +
@@ -607,7 +769,7 @@
       layer.innerHTML =
         '<div class="viewer" role="dialog" aria-modal="true" aria-label="사진 보기">' +
         '<div class="vtop"><span class="vcount"></span><span class="vsize"></span><span class="vstat" style="display:none"></span><span class="spacer"></span>' +
-        '<button class="vadd" data-act="gal:pick" aria-label="사진 추가" title="사진 추가">＋</button>' +
+        '<button class="vadd" data-act="gal:pick" aria-label="사진·영상 추가" title="사진·영상 추가">＋</button>' +
         '<button class="vplace" data-act="gal:place" aria-label="장소 지정" title="장소 지정">📍</button>' +
         '<button class="vdel" data-act="gal:del" aria-label="삭제">🗑</button>' +
         '<button data-act="gal:close" aria-label="닫기">✕</button></div>' +
@@ -627,10 +789,10 @@
     root.querySelector('.vcount').textContent = (v.idx + 1) + ' / ' + photos.length;
     root.querySelector('.vsize').textContent = fmtSize(p.size);
     const del = root.querySelector('.vdel');
-    if (del) { del.dataset.id = p.id; del.style.display = guest() ? 'none' : ''; }
-    /* 📍 장소 지정은 관리자만 (가족·공유 화면은 숨김) */
+    if (del) { del.dataset.id = p.id; del.style.display = editOn() ? '' : 'none'; }
+    /* 📍 장소 지정은 잠금 해제된 관리자만 (가족·공유 화면·잠금 상태는 숨김) */
     const pb = root.querySelector('.vplace');
-    if (pb) { pb.dataset.id = p.id; pb.style.display = guest() ? 'none' : ''; }
+    if (pb) { pb.dataset.id = p.id; pb.style.display = editOn() ? '' : 'none'; }
     root.querySelector('.vopen').href = p.src;
     /* 💬 댓글 수·최근 댓글 미리보기 */
     const cn = (p.comments || []).length;
@@ -845,7 +1007,8 @@
   /* 📍 장소 지정 시트 — 일정 장소 칩 + 직접 입력 (관리자만) */
   function openPlace() {
     const v = G.viewer, p = curPhoto();
-    if (!v || !p || guest()) return;
+    if (!v || !p) return;
+    if (!editOn()) { lockedToast(); return; }
     const t = v.trip, s = sheetEl(); if (!s) return;
     const places = [];
     (t.items || []).forEach(i => { const n = String(i.title || '').trim(); if (n && places.indexOf(n) < 0) places.push(n); });
@@ -884,7 +1047,8 @@
 
   /* ✏️ 장소 패널 이름 한 번에 바꾸기 (관리자만) */
   function openRename(oldPlace) {
-    if (guest() || !oldPlace || oldPlace === NO_PLACE) return;
+    if (!oldPlace || oldPlace === NO_PLACE) return;
+    if (!editOn()) { lockedToast(); return; }
     const t = trip(); if (!t) return;
     const n = (G.cache[t.id] || []).filter(p => placeOf(p) === oldPlace).length;
     const layer = document.getElementById('layer');
@@ -932,7 +1096,7 @@
 
   /* ＋ 장소 — 사진이 없어도 장소 패널을 미리 만듭니다 (관리자만) */
   function openAddPlace() {
-    if (guest()) return;
+    if (!editOn()) { lockedToast(); return; }
     const t = trip(); if (!t) return;
     const places = [];
     (t.items || []).forEach(i => { const n = String(i.title || '').trim(); if (n && places.indexOf(n) < 0) places.push(n); });
@@ -970,7 +1134,8 @@
   }
   /* 🗑 장소 패널 삭제 — 사진은 지우지 않고 「위치 미분류」로 (관리자만) */
   async function removePlace(name) {
-    if (guest() || !name || name === NO_PLACE) return;
+    if (!name || name === NO_PLACE) return;
+    if (!editOn()) { lockedToast(); return; }
     const t = trip(); if (!t) return;
     const mine = (G.cache[t.id] || []).filter(p => placeOf(p) === name);
     const msg = mine.length
@@ -1034,6 +1199,7 @@
 
   async function delPhoto(t, id) {
     if (guest()) { toast('가족 공유 링크에서는 사진을 지울 수 없습니다'); return; }
+    if (!editOn()) { lockedToast(); return; }
     const photos = G.cache[t.id] || [];
     const p = photos.find(x => x.id === id);
     if (!p) return;
@@ -1116,7 +1282,7 @@
   })();
 
   /* ---------------- events ---------------- */
-  const GAL_ACTS = ['gal:pick', 'gal:pickvid', 'gal:view', 'gal:del', 'gal:close', 'gal:prev', 'gal:next', 'gal:share',
+  const GAL_ACTS = ['gal:pick', 'gal:view', 'gal:del', 'gal:close', 'gal:prev', 'gal:next', 'gal:share',
     'gal:comments', 'gal:cclose', 'gal:cwho', 'gal:csend', 'gal:cdel', 'gal:place', 'gal:psave', 'gal:pset', 'gal:pclear',
     'gal:rename', 'gal:rclose', 'gal:rsave', 'gal:rmplace', 'gal:addplace', 'gal:addsave', 'gal:addset', 'gal:solo', 'gal:toggle'];
   document.addEventListener('click', e => {
@@ -1129,7 +1295,6 @@
     e.preventDefault(); e.stopPropagation();
     const t = trip();
     if (a === 'gal:pick') { const f = document.getElementById('galFile'); if (f) f.click(); }
-    else if (a === 'gal:pickvid') { const f = document.getElementById('galVideo'); if (f) f.click(); }
     else if (a === 'gal:view') { if (t) openViewer(t, el.dataset.id); }
     else if (a === 'gal:del') { if (t) delPhoto(t, el.dataset.id); }
     else if (a === 'gal:close') { closeViewer(); }
@@ -1182,7 +1347,7 @@
 
   document.addEventListener('change', e => {
     if (!e.target) return;
-    if (e.target.id === 'galFile' || e.target.id === 'galVideo') { addFiles(e.target.files); e.target.value = ''; }
+    if (e.target.id === 'galFile') { addFiles(e.target.files); e.target.value = ''; }
   });
 
   window.TravelGallery = {

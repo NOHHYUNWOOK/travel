@@ -101,21 +101,19 @@ const UI = { view: 'home', year: null, tripId: null, tab: 'schedule', settled: f
 /* 🔒 편집 잠금 — 상단 탭 줄 맨 오른쪽(💰 정산 옆)의 자물쇠 하나로 모든 탭의 편집 모드를 함께 켜고 끕니다(기본은 잠금).
    잠금을 푼 동안에만 일정·주차·준비물의 수정(편집·추가·삭제·끌어서 순서·칸 너비·인라인 입력)이 됩니다.
    💰 정산은 지문(WebAuthn)·비밀번호로 여는 보안 잠금이 따로 있어, 그것을 풀고 편집까지 풀어야 고칠 수 있습니다.
-   📷 갤러리는 사진 화면 그대로입니다. */
+   📷 갤러리도 같은 자물쇠를 따릅니다 — 잠금 상태에서는 사진 보기·올리기·공유·댓글만 되고,
+   장소 이름 수정(✏️)·장소 삭제(🗑)·사진별 삭제(×) 버튼은 화면에 그리지 않습니다. */
 const LOCK = { on: false };
 const TABNAME = { schedule: '일정', memo: '메모', park: '주차', packing: '준비물', settle: '정산' };
 function lockOpen(tab) {
   if (shareMode()) return false;
   const k = tab || UI.tab;
   if (k === 'settle') return !!UI.settled && LOCK.on;   /* 정산은 지문·비밀번호로 열고, 편집 자물쇠까지 풀어야 고칩니다 */
-  if (k === 'gallery') return true;                     /* 갤러리는 사진 화면 그대로 */
-  return LOCK.on;
+  return LOCK.on;                                       /* 갤러리도 자물쇠를 따릅니다 — 잠금이면 편집 버튼을 안 그립니다 */
 }
 function editMode() { return lockOpen(UI.tab); }                 /* 지금 보고 있는 탭이 편집 모드인지 */
 function tabLocked(tab) {
-  const k = tab || UI.tab;
-  if (k === 'gallery') return false;
-  return !lockOpen(k);
+  return !lockOpen(tab || UI.tab);
 }
 function resetLocks() { LOCK.on = false; }
 function lockToast(tab) {
@@ -2852,7 +2850,7 @@ function act(name, el, e) {
         break;
       }
       if (UI.tab === 'settle' && !UI.settled) { toast('🔒 편집 잠금 — 정산 화면 자체는 그대로입니다', { ms: 2400 }); break; }
-      toast(LOCK.on ? '🔓 편집 모드 — 일정·주차·준비물·정산을 함께 고칠 수 있습니다' : '🔒 편집 잠금 — 모든 탭이 보기 상태입니다', { ms: LOCK.on ? 3200 : 2400 });
+      toast(LOCK.on ? '🔓 편집 모드 — 일정·주차·준비물·갤러리·정산을 함께 고칠 수 있습니다' : '🔒 편집 잠금 — 모든 탭이 보기 상태입니다', { ms: LOCK.on ? 3200 : 2400 });
       break;
     }
     /* --- items --- */
@@ -3448,4 +3446,4 @@ document.addEventListener('DOMContentLoaded', boot);
 if (document.readyState !== 'loading') boot();
 
 /* 디버그용 (검증 스크립트에서 상태 확인) */
-window.__travel = { ST: ST, UI: UI, SYNC: SYNC, LEDGER: LEDGER, ledgerBase: ledgerBase, ledgerLoad: ledgerLoad, ledgerAdd: ledgerAdd, GAL: GAL, SHARE: SHARE, FAM: FAM, INSTALL: INSTALL, shareMode: shareMode, familyMode: familyMode, shareSnapshot: shareSnapshot, shareLinkOf: shareLinkOf, familySnapshot: familySnapshot, familyLinkOf: familyLinkOf, moneyVal: moneyVal, renderAll: renderAll, rerender: rerenderTrip, refTable: refTable, groupsOf: groupsOf, packNames: packNames, familyLoad: familyLoad };
+window.__travel = { ST: ST, UI: UI, LOCK: LOCK, lockOpen: lockOpen, tabLocked: tabLocked, SYNC: SYNC, LEDGER: LEDGER, ledgerBase: ledgerBase, ledgerLoad: ledgerLoad, ledgerAdd: ledgerAdd, GAL: GAL, SHARE: SHARE, FAM: FAM, INSTALL: INSTALL, shareMode: shareMode, familyMode: familyMode, shareSnapshot: shareSnapshot, shareLinkOf: shareLinkOf, familySnapshot: familySnapshot, familyLinkOf: familyLinkOf, moneyVal: moneyVal, renderAll: renderAll, rerender: rerenderTrip, refTable: refTable, groupsOf: groupsOf, packNames: packNames, familyLoad: familyLoad };
