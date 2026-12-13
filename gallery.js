@@ -432,7 +432,7 @@
         '<span class="gn">' + g.items.length + '장</span>' + acts + '</div>' +
         (g.items.length
           ? '<div class="grid3">' + g.items.map(thumbHtml).join('') + '</div>'
-          : '<div class="gempty">아직 사진이 없습니다 — 뷰어에서 📍 장소를 골라 이 패널로 옮길 수 있습니다.</div>') +
+          : '<div class="gempty">' + (guest() ? '아직 사진이 없습니다.' : '아직 사진이 없습니다 — 뷰어에서 📍 장소를 골라 이 패널로 옮길 수 있습니다.') + '</div>') +
         '</section>';
     }).join('');
   }
@@ -660,9 +660,9 @@
       '<button data-act="gal:cclose" aria-label="댓글 닫기">✕</button></div>' +
       '<div class="cslist">' + rows + '</div>' +
       '<div class="csform">' +
-      '<div class="csrow who"><span class="lbl">이름</span><input class="csauthor" maxlength="20" value="' + esc2(who) + '" placeholder="이름">' +
-      '<span class="cchips">' + ['아빠', '엄마', '선우', '은우'].map(n =>
-        '<button class="cchip' + (n === who ? ' on' : '') + '" data-act="gal:cwho" data-who="' + n + '">' + n + '</button>').join('') + '</span></div>' +
+      '<div class="csrow who"><span class="lbl">이름</span><input class="csauthor" maxlength="20" value="' + esc2(who) + '" placeholder="이름"></div>' +
+      '<div class="cchips">' + ['아빠', '엄마', '선우', '은우'].map(n =>
+        '<button class="cchip' + (n === who ? ' on' : '') + '" data-act="gal:cwho" data-who="' + n + '">' + n + '</button>').join('') + '</div>' +
       '<div class="csrow"><input class="cstext" maxlength="500" placeholder="댓글을 남겨 보세요" enterkeyhint="send">' +
       '<button class="btn primary csend" data-act="gal:csend">등록</button></div>' +
       '</div>';
