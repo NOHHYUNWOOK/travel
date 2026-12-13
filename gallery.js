@@ -486,11 +486,13 @@
         if (img) {
           /* ① 압축 전에 원본 EXIF 의 GPS·촬영시각을 먼저 읽습니다 (캔버스를 거치면 사라짐) */
           const ex = await readExif(f);
-          /* 0,0 은 위치 정보가 없는 사진 — 헛된 0,0 을 저장하지 않습니다 */
-          if (ex && typeof ex.lat === 'number' && typeof ex.lng === 'number'
-            && !(Math.abs(ex.lat) < 1e-6 && Math.abs(ex.lng) < 1e-6)) {
-            geo = { lat: ex.lat, lng: ex.lng, takenAt: ex.takenAt || '', place: '' };
-            geo.place = nearPlace(t.id, geo.lat, geo.lng) || await revGeo(geo.lat, geo.lng);
+          if (ex) {
+            /* 0,0 은 위치 정보가 없는 사진 — 0,0 을 저장하지 않고 촬영시각만 남깁니다 */
+            const hasGeo = typeof ex.lat === 'number' && typeof ex.lng === 'number'
+              && !(Math.abs(ex.lat) < 1e-6 && Math.abs(ex.lng) < 1e-6);
+            geo = { lat: hasGeo ? ex.lat : null, lng: hasGeo ? ex.lng : null, takenAt: ex.takenAt || '', place: '' };
+            if (hasGeo) geo.place = nearPlace(t.id, geo.lat, geo.lng) || await revGeo(geo.lat, geo.lng);
+            if (!hasGeo && !geo.takenAt) geo = null;
           }
           const c = await compress(f);
           blob = c.blob;

@@ -1065,6 +1065,23 @@ def run(pw, out):
     out["역지오코딩 업로드"] = {"url": UPLOAD_URLS[-1] if UPLOAD_URLS else "", "geoNew": len(GEO_CALLS) - geo_before2,
                             "geoCall": GEO_CALLS[-1] if GEO_CALLS else "", "panels": panels(page)}
 
+    # ⑯-1 위도·경도가 0,0 인 사진 — 위치 없음으로 보고 0,0 을 저장하지 않음(촬영시각만 남김)
+    geo_before3 = len(GEO_CALLS)
+    tmpz = os.path.join(tempfile.mkdtemp(), "zero-gps.jpg")
+    with open(tmpz, "wb") as f:
+        f.write(exif_jpeg(0.0, 0.0))
+    page.evaluate("() => { document.getElementById('toasts').innerHTML = ''; }")
+    page.set_input_files("#galFile", [tmpz])
+    for _ in range(90):
+        if "1개 올렸습니다" in toast_text(page):
+            break
+        page.wait_for_timeout(120)
+    page.wait_for_timeout(600)
+    zq = urllib.parse.parse_qs(urllib.parse.urlparse(UPLOAD_URLS[-1] if UPLOAD_URLS else "").query)
+    out["0,0 GPS"] = {"url": UPLOAD_URLS[-1] if UPLOAD_URLS else "", "lat": zq.get("lat"), "lng": zq.get("lng"),
+                    "place": zq.get("place"), "takenAt": zq.get("takenAt"),
+                    "geoNew": len(GEO_CALLS) - geo_before3}
+
     # ── 🎬 동영상 — 한 버튼으로 올리기 · GPS/시각으로 사진과 같은 장소 패널에 ──
     vids_before = video_panels(page)
     # ① GPS(©xyz) 가 든 영상 — 400m 안 사진의 장소(제천휴게소(점심))로 묶여 사진과 한 패널
@@ -1434,6 +1451,9 @@ def place_checks(out):
         "400m 안 장소 재사용 — 역지오코딩 안 부름": up["geoNew"] == 0 and up_by["제천휴게소(점심)"]["count"] == 2,
         "먼 곳 GPS → 역지오코딩 장소로 패널": geo["geoNew"] == 1 and geoq.get("place") == ["정선 아리랑시장"]
             and "lat=37.5" in geo["geoCall"] and "lon=127" in geo["geoCall"] and geo_by["정선 아리랑시장"]["count"] == 1,
+        "0,0 GPS 사진 → 위치 없이 업로드(0,0 저장 안 함)": out["0,0 GPS"]["lat"] is None
+            and out["0,0 GPS"]["lng"] is None and out["0,0 GPS"]["place"] is None
+            and out["0,0 GPS"]["takenAt"] == ["2026-12-13T15:04:05"] and out["0,0 GPS"]["geoNew"] == 0,
     }
 
 
