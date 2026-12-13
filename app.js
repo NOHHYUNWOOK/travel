@@ -1801,7 +1801,7 @@ function mobileDays(t, variantIn) {
           return;
         } else mv = readOnly ? '' : '<span style="color:#c6d3e2;font-size:16px">›</span>';
         h += '<div class="mrow' + (isExp(it) ? ' exp' : '') + '"' + (readOnly ? '' : ' data-act="item:edit" data-id="' + it.id + '"') + '>' +
-          (variant === 'settle' && !readOnly && editOn ? kindSelect(it, 'mini') : badge(it.kind)) +
+          badge(it.kind) +
           '<div class="mt">' + (isExp(it) ? '<span class="exptag">💳 결제</span>' : '') + esc(it.title) + sub + '</div>' +
           '<div class="mv' + (variant === 'memo' ? ' memo' : '') + '">' + mv + '</div></div>';
       });
@@ -1993,7 +1993,7 @@ function statDaySegs(t, key) {
   return segs;
 }
 function settleStats(t) {
-  return '<div id="settleStatsTop"></div>' + statCompareBar(t) + '<div class="statgrid">' +
+  return statCompareBar(t) + '<div class="statgrid">' +
     statPanel('항목별 통계', statCatSegs(t, 'budget'), statCatSegs(t, 'spend'), 'settleStatsCat') +
     statPanel('일자별 통계', statDaySegs(t, 'budget'), statDaySegs(t, 'spend'), 'settleStatsDay') + '</div>';
 }
