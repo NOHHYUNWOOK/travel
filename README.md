@@ -146,6 +146,7 @@ worker/README.md             Worker 배포 안내
 tests/ledger-import-test.py  💳 가계부 가져오기 라이브 검사(가짜 GitHub 응답 · PC/모바일)
 tests/lock-tabs-test.py      🔒 상단 통합 자물쇠·정산 돈 아이콘·스크롤 고정 검사(PC/모바일/가족 화면)
 tests/family-trip-nosharebar-test.py  👨‍👩‍👧‍👦 가족 여행 상세 네 탭 안내 배너 없음·본문 바로 표시 검사(390) · 단일 공유 배너 유지
+tests/settle-bio-immediate-test.py  🔐 정산 탭 클릭 → 잠금 화면과 동시에 지문 창 즉시 호출(같은 클릭 제스처) 검사 · 가상 인증기
 ```
 
 ## 자료 형식

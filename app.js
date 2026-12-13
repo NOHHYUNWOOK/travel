@@ -1487,6 +1487,9 @@ function renderTripView() {
   const bar = (shareMode() && !familyMode()) ? shareBar() : '';
   $('#view').innerHTML = bar + tabContent(t);
   if (shareMode() && UI.tab === 'packing') paintPackStatus();
+  /* 정산 잠금 화면이면 지문 칸을 같은 차례에 바로 그립니다 — 지연을 두지 않아야 탭 클릭 제스처
+     안에서 navigator.credentials.get() 을 실행할 수 있습니다. */
+  if (!shareMode() && UI.tab === 'settle' && !UI.settled) bioPaint();
 }
 
 function grid(t, variant) { return UI.mobile ? mobileSchedule(t, variant) : tableHtml(t, variant); }
@@ -1991,7 +1994,9 @@ function settleLockHtml() {
     '<p style="font-size:11.5px;color:#a8b4c4;margin-top:2px">이 탭만 잠깁니다 — 일정(메모 포함)·주차·준비물은 그대로 보입니다.</p></div></div>';
 }
 function settleTab(t) {
-  if (!UI.settled) { setTimeout(bioPaint, 0); return settleLockHtml(); }
+  /* 잠금 화면의 지문 칸은 renderTripView() 가 DOM 을 그린 직후 같은 차례에 바로 그립니다.
+     (여기서 setTimeout 으로 미루면 탭 클릭 제스처(UserActivation)가 끊겨 지문 창이 뜨지 않습니다) */
+  if (!UI.settled) return settleLockHtml();
   const items = t.items;
   let sumB = 0, sumS = 0, any = false;
   items.forEach(it => { const b = moneyVal(it.budget), s = moneyVal(it.spend); if (b != null) { sumB += b; any = true; } if (s != null) { sumS += s; any = true; } });
@@ -2310,9 +2315,11 @@ function unlockSettle(msg) {
   renderTripView();
   if (msg) toast(msg);
 }
-/* 잠금 화면의 지문 칸 — 등록돼 있으면 '지문으로 열기'(자동 1회 시도), 아니면 '지문 등록' */
+/* 잠금 화면의 지문 칸 — 등록돼 있으면 '지문으로 열기', 아니면 '지문 등록'.
+   자동 1회 시도는 여기서 하지 않습니다. 탭 클릭 핸들러가 이 함수가 true 를 돌려주면
+   같은 클릭 제스처 안에서 곧바로 bioUnlock() 을 부릅니다(setTimeout 을 끼우면 지문 창이 막힘). */
 function bioPaint() {
-  const wrap = $('#bioWrap'); if (!wrap || UI.settled) return;
+  const wrap = $('#bioWrap'); if (!wrap || UI.settled) return false;
   const b = $('#bioBtn'), r = $('#bioReg'), f = $('#bioForget'), note = $('#bioNote');
   const mob = isMobileView();
   if (BIO.credId) {
@@ -2320,8 +2327,7 @@ function bioPaint() {
     b.hidden = false; r.hidden = true; f.hidden = false;
     b.textContent = mob ? '👆 지문으로 열기' : '👆 생체인증(Windows Hello)으로 열기';
     if (note && !note.textContent) note.textContent = '지문으로 열거나 비밀번호를 넣어 주세요';
-    if (!bioAutoOnce) { bioAutoOnce = true; setTimeout(() => { bioUnlock(true); }, 160); }
-    return;
+    return true;
   }
   wrap.hidden = true;
   bioReady().then(ok => {
@@ -2331,6 +2337,16 @@ function bioPaint() {
     r.textContent = mob ? '👆 이 기기에 지문 등록하기' : '👆 이 기기에 생체인증 등록하기';
     if (note) note.textContent = '한 번 등록해 두면 다음부터 정산 탭에서 지문으로 바로 열립니다';
   }).catch(() => { });
+  return false;
+}
+/* 탭을 눌러 정산으로 들어올 때 — 같은 클릭 제스처 안에서 지문 창을 한 번 띄웁니다.
+   setTimeout 으로 미루면 브라우저의 사용자 활성화(UserActivation)가 끊겨
+   '👆 지문으로 열기' 버튼을 따로 눌러야만 지문 창이 떴습니다. */
+function bioAutoTry() {
+  if (bioAutoOnce || bioBusy || UI.settled || shareMode()) return;
+  if (!BIO.credId || !navigator.credentials) return;
+  bioAutoOnce = true;
+  bioUnlock(true);
 }
 async function bioUnlock(auto) {
   if (bioBusy || UI.settled) return;
@@ -2812,6 +2828,8 @@ function act(name, el, e) {
       UI.tab = el.dataset.tab;
       if (UI.tab === 'settle') bioAutoOnce = false;   /* 정산 탭에 들어올 때마다 지문 자동 시도 1회 */
       renderTripView();
+      /* 💰 정산 탭을 누른 바로 그 클릭 제스처 안에서(await·setTimeout 없이) 지문 창을 띄웁니다 */
+      if (UI.tab === 'settle') bioAutoTry();
       /* 탭을 바꾸면 그 탭의 첫 부분부터 보이게 — 상단 자물쇠는 화면 맨 위에 그대로 떠 있습니다 */
       if (changed) { try { window.scrollTo(0, 0); } catch (e) { } }
       if (UI.tab === 'packing' && !shareMode()) {
