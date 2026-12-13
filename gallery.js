@@ -136,7 +136,13 @@
      올릴 때 사진 원본(EXIF)의 GPS 를 읽어 장소 이름을 붙이고, 갤러리는 그 장소별로
      사진 패널을 나눕니다. 위치가 없는 사진·영상은 「📍 위치 미분류」로 모읍니다. */
   const NO_PLACE = '위치 미분류';
+  /* 5장 미만인 장소들은 개별 패널 대신 「기타 일정」 패널 하나로 묶습니다.
+     5장을 넘기면 다음 렌더부터 그 장소만 독립 패널로 빠져나옵니다. */
+  const MISC_PLACE = '기타 일정';
+  const MISC_MIN = 5;
   const NEAR_M = 400;                    /* 같은 여행에서 이미 붙인 장소를 재사용하는 거리 */
+  /* 「위치 미분류」·「기타 일정」은 화면이 만드는 묶음 이름 — 장소 이름으로는 쓸 수 없습니다 */
+  function reservedPlace(n) { return n === NO_PLACE || n === MISC_PLACE; }
 
   function placeOf(p) { return String((p && p.place) || '').trim() || NO_PLACE; }
   function haversine(aLat, aLng, bLat, bLng) {
@@ -576,13 +582,32 @@
       (n ? '<span class="cbdg" aria-label="댓글 ' + n + '개">💬 ' + n + '</span>' : '') +
       (editOn() ? '<button class="del" data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">✕</button>' : '') + '</div>';
   }
+  /* 화면에 그릴 패널 목록 — 5장 이상 장소는 독립 패널, 1~4장 장소는 「기타 일정」 하나로,
+     `＋ 장소`로 만든 빈 패널은 그대로, 「위치 미분류」는 따로 맨 뒤에 둡니다. */
   function panelGroups(photos, custom) {
     const groups = groupPhotos(photos);
     const have = new Set(groups.map(g => g.place));
-    const empties = (custom || []).filter(n => n && !have.has(n)).map(n => ({ place: n, items: [], first: Infinity, empty: true }));
-    if (!empties.length) return groups;
-    const i = groups.findIndex(g => g.place === NO_PLACE);
-    return i < 0 ? groups.concat(empties) : groups.slice(0, i).concat(empties, groups.slice(i));
+    const empties = (custom || []).filter(n => n && !reservedPlace(n) && !have.has(n))
+      .map(n => ({ place: n, items: [], first: Infinity, empty: true }));
+    const full = [], small = [];
+    groups.forEach(g => {
+      if (g.place === NO_PLACE) return;
+      (g.items.length >= MISC_MIN ? full : small).push(g);
+    });
+    const out = full.slice();
+    if (small.length) {
+      /* 사진은 원래 장소별 순서 그대로 — 한 장소 사진끼리 붙어 있게 모읍니다 */
+      const items = [];
+      small.forEach(g => { g.items.forEach(p => items.push(p)); });
+      out.push({
+        place: MISC_PLACE, items: items, misc: true, places: small.map(g => g.place),
+        first: Math.min.apply(null, small.map(g => g.first)),
+      });
+    }
+    out.push.apply(out, empties);
+    const noPlace = groups.filter(g => g.place === NO_PLACE)[0];
+    if (noPlace) out.push(noPlace);
+    return out;
   }
   function panelsHtml(photos) {
     const t = trip();
@@ -590,16 +615,18 @@
     return panelGroups(photos, t ? G.places[t.id] : []).map(g => {
       /* 장소 이름 수정·패널 추가/삭제는 잠금 해제된 관리자 화면만 — 가족·공유 화면과 잠금 상태에는 그리지 않습니다.
          편집 모드에서는 글자 없이 아이콘(✏️ · 🗑)만 보이고, 설명은 aria-label·title 로 남깁니다. */
-      const acts = (editOn() && g.place !== NO_PLACE)
+      const acts = (editOn() && g.place !== NO_PLACE && !g.misc)
         ? '<button class="gedit" data-act="gal:rename" data-place="' + esc2(g.place) + '" aria-label="장소 이름 수정" title="장소 이름 수정">✏️</button>' +
           '<button class="gdel" data-act="gal:rmplace" data-place="' + esc2(g.place) + '" aria-label="장소 패널 삭제" title="장소 패널 삭제">🗑</button>'
         : '';
+      /* 「기타 일정」은 여러 장소를 묶은 패널이라 이름 수정·삭제 대신 안에 든 장소를 title 로 보여 줍니다 */
+      const tip = g.misc ? (MISC_PLACE + ' — ' + (g.places || []).join(' · ')) : g.place;
       const open = panelOpen(st, g.place);
       /* 제목 줄(📍 장소명 · N장)을 누르면 그 패널만 접히고 펼쳐집니다 — ▾ 펼침 / ▸ 접힘 */
       return '<section class="galpanel' + (g.empty ? ' isempty' : '') + (open ? '' : ' isclosed') + '" data-place="' + esc2(g.place) + '">' +
         '<div class="ghead" data-act="gal:toggle" data-place="' + esc2(g.place) + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">' +
         '<span class="gc" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
-        '<span class="gp" title="' + esc2(g.place) + '">📍 ' + esc2(g.place) + '</span>' +
+        '<span class="gp" title="' + esc2(tip) + '">📍 ' + esc2(g.place) + '</span>' +
         '<span class="gn">' + g.items.length + '장</span>' + acts + '</div>' +
         '<div class="gbody"' + (open ? '' : ' hidden') + '>' +
         (g.items.length
@@ -641,7 +668,7 @@
       '<button type="button" class="gjchip gjall' + (allOn ? ' on' : '') + '" data-act="gal:solo" data-place="" ' +
       'aria-pressed="' + (allOn ? 'true' : 'false') + '">전체</button>' +
       groups.map(g => '<button type="button" class="gjchip' + (st.mode === 'solo' && st.solo === g.place ? ' on' : '') + '" data-act="gal:solo" data-place="' + esc2(g.place) + '" ' +
-        'aria-pressed="' + (st.mode === 'solo' && st.solo === g.place ? 'true' : 'false') + '">📍 ' + esc2(g.place) + ' <span class="gj-n">(' + g.items.length + ')</span></button>').join('') +
+        'aria-pressed="' + (st.mode === 'solo' && st.solo === g.place ? 'true' : 'false') + '">📍 ' + esc2(g.place) + ' <span class="gj-n">(' + (g.misc ? '총 ' : '') + g.items.length + ')</span></button>').join('') +
       '</div>';
   }
   /* 장소 버튼 줄이 탭 줄 바로 아래에 붙도록 탭 줄 높이를 CSS 변수로 넘깁니다 */
@@ -1006,15 +1033,20 @@
     } catch (e) { toast('삭제하지 못했습니다: ' + e.message, { ms: 3600 }); }
   }
 
-  /* 갤러리 장소 패널에 실제로 있는 장소 이름 — 화면의 패널과 같은 순서, 「위치 미분류」는 뺍니다.
-     일정·정산 항목 제목은 넣지 않습니다(사진을 옮겨 갈 곳은 지금 갤러리의 패널뿐). */
+  /* 갤러리 장소 패널에 실제로 있는 장소 이름 — 화면의 패널과 같은 순서, 「위치 미분류」·「기타 일정」 제외.
+     「기타 일정」 안에 묶인 장소들도 그대로 칩으로 나옵니다(그 장소로 옮겨 갈 수 있게).
+     일정·정산 항목 제목은 넣지 않습니다(사진을 옮겨 갈 곳은 지금 갤러리의 장소뿐). */
   function panelPlaceNames(t) {
     if (!t) return [];
     const seen = {}, out = [];
-    panelGroups(G.cache[t.id] || [], G.places[t.id] || []).forEach(g => {
-      const n = String(g.place || '').trim();
-      if (!n || n === NO_PLACE || seen[n]) return;
+    const add = n0 => {
+      const n = String(n0 || '').trim();
+      if (!n || reservedPlace(n) || seen[n]) return;
       seen[n] = 1; out.push(n);
+    };
+    panelGroups(G.cache[t.id] || [], G.places[t.id] || []).forEach(g => {
+      if (g.misc) { (g.places || []).forEach(add); return; }
+      add(g.place);
     });
     return out;
   }
@@ -1043,6 +1075,7 @@
     const v = G.viewer, p = curPhoto();
     if (!v || !p) return;
     const place = String(name || '').trim().slice(0, 60);
+    if (place === MISC_PLACE) { toast('「' + MISC_PLACE + '」은 묶음 패널 이름입니다 — 다른 장소 이름을 써 주세요', { ms: 3200 }); return; }
     try {
       let j = null;
       if (on()) j = await postJson(metaUrl(v.trip.id), { key: p.key, place: place, lat: p.lat, lng: p.lng });
@@ -1059,7 +1092,7 @@
 
   /* ✏️ 장소 패널 이름 한 번에 바꾸기 (관리자만) */
   function openRename(oldPlace) {
-    if (!oldPlace || oldPlace === NO_PLACE) return;
+    if (!oldPlace || reservedPlace(oldPlace)) return;
     if (!editOn()) { lockedToast(); return; }
     const t = trip(); if (!t) return;
     const n = (G.cache[t.id] || []).filter(p => placeOf(p) === oldPlace).length;
@@ -1082,6 +1115,7 @@
     const t = trip(); if (!t) return;
     const place = String(name || '').trim().slice(0, 60);
     if (!place) { toast('새 장소 이름을 입력해 주세요'); return; }
+    if (place === MISC_PLACE) { toast('「' + MISC_PLACE + '」은 묶음 패널 이름입니다 — 다른 이름을 써 주세요', { ms: 3200 }); return; }
     const mine = (G.cache[t.id] || []).filter(p => placeOf(p) === oldPlace);
     const keys = mine.map(p => p.key || p.id);
     try {
@@ -1111,9 +1145,9 @@
     if (!editOn()) { lockedToast(); return; }
     const t = trip(); if (!t) return;
     const places = [];
-    (t.items || []).forEach(i => { const n = String(i.title || '').trim(); if (n && places.indexOf(n) < 0) places.push(n); });
-    (G.cache[t.id] || []).forEach(x => { const n = String(x.place || '').trim(); if (n && places.indexOf(n) < 0) places.push(n); });
-    (G.places[t.id] || []).forEach(n => { if (places.indexOf(n) < 0) places.push(n); });
+    (t.items || []).forEach(i => { const n = String(i.title || '').trim(); if (n && !reservedPlace(n) && places.indexOf(n) < 0) places.push(n); });
+    (G.cache[t.id] || []).forEach(x => { const n = String(x.place || '').trim(); if (n && !reservedPlace(n) && places.indexOf(n) < 0) places.push(n); });
+    (G.places[t.id] || []).forEach(n => { if (n && !reservedPlace(n) && places.indexOf(n) < 0) places.push(n); });
     const layer = document.getElementById('layer');
     layer.innerHTML = '<div class="mask"><div class="psheet">' +
       '<div class="cshead"><b>＋ 장소 추가</b><span class="sp"></span><button data-act="gal:rclose" aria-label="닫기">✕</button></div>' +
@@ -1131,6 +1165,7 @@
     const place = String(name || '').trim().slice(0, 60);
     if (!place) { toast('장소 이름을 입력해 주세요'); return; }
     if (place === NO_PLACE) { toast('「' + NO_PLACE + '」는 기본 패널입니다'); return; }
+    if (place === MISC_PLACE) { toast('「' + MISC_PLACE + '」는 묶음 패널 이름입니다 — 다른 이름을 써 주세요', { ms: 3200 }); return; }
     try {
       let j = null;
       if (on()) j = await postJson(metaUrl(t.id), { addPlace: place });
@@ -1146,7 +1181,7 @@
   }
   /* 🗑 장소 패널 삭제 — 사진은 지우지 않고 「위치 미분류」로 (관리자만) */
   async function removePlace(name) {
-    if (!name || name === NO_PLACE) return;
+    if (!name || reservedPlace(name)) return;
     if (!editOn()) { lockedToast(); return; }
     const t = trip(); if (!t) return;
     const mine = (G.cache[t.id] || []).filter(p => placeOf(p) === name);
@@ -1375,7 +1410,8 @@
     groups: function () {
       const t = trip();
       return t ? panelGroups(G.cache[t.id] || [], G.places[t.id] || []).map(g => ({
-        place: g.place, count: g.items.length, empty: !!g.empty, ids: g.items.map(i => i.id),
+        place: g.place, count: g.items.length, empty: !!g.empty, misc: !!g.misc,
+        places: (g.places || []).slice(), ids: g.items.map(i => i.id),
       })) : [];
     },
     init: function () { },

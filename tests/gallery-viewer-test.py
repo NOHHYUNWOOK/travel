@@ -11,7 +11,12 @@
   7. 뷰어 하단 `📤 공유` — 누르면 `navigator.share({ files: [File] })` 로 실제 이미지/영상 파일이 넘어가고
      (링크가 아님), 준비 중에는 `준비 중…` 이 보이며, 공유 창을 닫은 AbortError 는 조용히 무시,
      파일 공유를 못 하는 브라우저에서는 안내 토스트. 390·360px 에서 `.vnav` 다섯 버튼이 한 줄에 안 겹침
-  8. 📍 장소별 사진 패널 분리(📍 하이원 리조트 · 1장 / 📍 제천휴게소 / 📍 위치 미분류)와 비어 있는 장소 패널(customPlaces)
+  8. 📍 장소별 사진 패널 — **5장 이상** 장소는 독립 패널(📍 하이원 리조트 · 6장), **1~4장** 장소들은
+     「📍 기타 일정」 패널 **하나로 묶임**(제천휴게소 1 + M650 박물관 2 = 총 3장), 「위치 미분류」는 따로 맨 뒤,
+     `＋ 장소`로 만든 0장 패널(customPlaces)은 그대로 독립 패널로 남음. 「기타 일정」 패널 헤더에는 ✏️·🗑 가
+     없고(사진별 📍·×·댓글·공유는 그대로), 바로가기 버튼은 `📍 기타 일정 (총 N)`, 장소 지정 칩에는
+     기타 일정 안의 실제 장소명이 개별로 나오고 「기타 일정」·「위치 미분류」는 빠짐.
+     어떤 장소가 5장을 넘기면 다음 렌더부터 독립 패널로 자동으로 빠져나옴
   9. 관리자만: 사진 장소 지정(뷰어 📍) · 패널 제목 수정(✏️) · 패널 추가(＋ 장소) · 패널 삭제(🗑, 사진은 위치 미분류로)
      — 가족·공유 화면에는 이 버튼이 하나도 없고 서버 /meta 도 관리자 토큰 없이는 막힘
  10. 사진 원본 EXIF GPS·촬영시각 파싱(단위 검증) 과 올릴 때 lat/lng/place/takenAt 전송·400m 안 장소 재사용
@@ -66,12 +71,30 @@ TRIP = {"id": "t1", "title": "[테스트] 갤러리 슬라이드", "start": "202
              "memo": "", "moveBy": "", "moveTime": "", "park": "", "parkFee": "", "pack": [], "budget": "", "spend": ""},
         ]}
 
-BASE_ITEMS = [{"key": "t1/photo1.svg", "name": "photo1.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 1,
-               "place": "하이원 리조트", "lat": 37.2204, "lng": 128.8166},
-              {"key": "t1/photo2.svg", "name": "photo2.svg", "size": 2400, "type": "image/svg+xml", "uploaded": 2,
-               "place": "제천휴게소", "lat": 37.1500, "lng": 128.2000, "takenAt": "2026-12-13T15:00:00"},
-              {"key": "t1/clip3.mp4", "name": "clip3.mp4", "size": 52000, "type": "video/mp4", "uploaded": 3,
-               "place": "", "lat": None, "lng": None}]
+BASE_ITEMS = [
+    # 📍 하이원 리조트 — 6장(5장 이상)이라 독립 패널. 이름 수정·삭제 시험도 이 패널로 합니다
+    {"key": "t1/photo1.svg", "name": "photo1.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 1,
+     "place": "하이원 리조트", "lat": 37.2204, "lng": 128.8166},
+    {"key": "t1/photo2.svg", "name": "photo2.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 2,
+     "place": "하이원 리조트", "lat": 37.2204, "lng": 128.8166},
+    {"key": "t1/photo3.svg", "name": "photo3.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 3,
+     "place": "하이원 리조트", "lat": 37.2204, "lng": 128.8166},
+    {"key": "t1/photo4.svg", "name": "photo4.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 4,
+     "place": "하이원 리조트", "lat": 37.2204, "lng": 128.8166},
+    {"key": "t1/photo5.svg", "name": "photo5.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 5,
+     "place": "하이원 리조트", "lat": 37.2204, "lng": 128.8166},
+    {"key": "t1/photo6.svg", "name": "photo6.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 6,
+     "place": "하이원 리조트", "lat": 37.2204, "lng": 128.8166},
+    # 1~4장 장소 — 「📍 기타 일정」 하나로 묶입니다
+    {"key": "t1/photo7.svg", "name": "photo7.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 7,
+     "place": "제천휴게소", "lat": 37.1500, "lng": 128.2000, "takenAt": "2026-12-13T15:00:00"},
+    {"key": "t1/photo8.svg", "name": "photo8.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 8,
+     "place": "M650 박물관", "lat": 37.2100, "lng": 128.8000},
+    {"key": "t1/photo9.svg", "name": "photo9.svg", "size": 1200, "type": "image/svg+xml", "uploaded": 9,
+     "place": "M650 박물관", "lat": 37.2100, "lng": 128.8000},
+    # 📍 위치 미분류 — 영상 1장(장소 없음)은 기타 일정과 섞지 않고 따로
+    {"key": "t1/clip3.mp4", "name": "clip3.mp4", "size": 52000, "type": "video/mp4", "uploaded": 10,
+     "place": "", "lat": None, "lng": None}]
 COLORS = ["#2563eb", "#dc2626", "#059669"]
 ITEMS = [dict(x) for x in BASE_ITEMS]
 
@@ -528,6 +551,11 @@ def lock_ui(page):
     }""")
 
 
+def gal_groups(page):
+    """화면이 실제로 그리는 패널 묶음 — window.TravelGallery.groups() (place·count·misc·places·ids)."""
+    return page.evaluate("() => window.TravelGallery.groups()")
+
+
 def panels(page):
     return page.evaluate("""() => Array.from(document.querySelectorAll('.galpanel')).map(s => ({
       place: s.dataset.place,
@@ -535,8 +563,11 @@ def panels(page):
             (s.querySelector('.ghead .gn') ? s.querySelector('.ghead .gn').textContent : ''),
       count: s.querySelectorAll('.ph').length,
       empty: s.classList.contains('isempty'),
+      title: s.querySelector('.ghead .gp') ? (s.querySelector('.ghead .gp').getAttribute('title') || '') : '',
       edit: !!s.querySelector('[data-act="gal:rename"]'),
       del: !!s.querySelector('[data-act="gal:rmplace"]'),
+      photoMove: s.querySelectorAll('.grid3 .ph').length,
+      delBtns: s.querySelectorAll('.grid3 .ph .del').length,
       badges: Array.from(s.querySelectorAll('.cbdg')).map(b => b.textContent.trim()),
     }))""")
 
@@ -715,6 +746,7 @@ def run(pw, out):
       };
     }""")
     out["장소 패널 초기"] = panels(page)
+    out["장소 패널 초기 묶음"] = gal_groups(page)
     page.screenshot(path=os.path.join(SHOTS, "gallery-01-grid.png"))
 
     # ⑭ 📍 장소 버튼 줄 · 패널 접기/펼치기 — 기본 모두 접힘 · 바로가기 토글 · 상단 고정(sticky)
@@ -743,13 +775,13 @@ def run(pw, out):
     out["잠금 해제"] = lock_ui(page)
     out["잠금 해제 패널"] = panels(page)
     page.screenshot(path=os.path.join(SHOTS, "gallery-lock-unlocked.png"))
-    # 장소 버튼 → 그 장소만 펼치고 나머지는 접힘
-    page.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
+    # 장소 버튼 → 그 장소만 펼치고 나머지는 접힘 (1~4장이 묶인 「기타 일정」 패널도 같은 버튼)
+    page.click('#galJumpBar .gjchip[data-place="기타 일정"]')
     page.wait_for_timeout(350)
     out["장소 선택"] = placebar_state(page)
     page.screenshot(path=os.path.join(SHOTS, "gallery-place-solo.png"))
     # 같은 장소 버튼을 한 번 더 → 모두 접힘
-    page.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
+    page.click('#galJumpBar .gjchip[data-place="기타 일정"]')
     page.wait_for_timeout(350)
     out["장소 선택 해제"] = placebar_state(page)
     # 다른 장소 버튼을 누르면 그 장소만(앞서 펼친 것은 접힘)
@@ -780,8 +812,8 @@ def run(pw, out):
     page.wait_for_timeout(300)
     out["패널 접기"] = placebar_state(page)
     page.screenshot(path=os.path.join(SHOTS, "gallery-place-collapsed.png"))
-    # ✏️ 관리자 버튼은 접기/펼치기를 같이 누르지 않아야 함
-    page.click('.galpanel[data-place="제천휴게소"] [data-act="gal:rename"]')
+    # ✏️ 관리자 버튼은 접기/펼치기를 같이 누르지 않아야 함 — 「기타 일정」에는 ✏️·🗑 가 없으므로 하이원 리조트로
+    page.click('.galpanel[data-place="하이원 리조트"] [data-act="gal:rename"]')
     page.wait_for_selector('#layer .psheet', timeout=3000)
     out["관리 버튼과 접기"] = {"sheet": page.evaluate("() => !!document.querySelector('#layer .psheet')"),
                             "state": placebar_state(page)}
@@ -952,8 +984,8 @@ def run(pw, out):
       overflow: document.body.style.overflow, hasModal: document.body.classList.contains('has-modal')})""")
     page.screenshot(path=os.path.join(SHOTS, "gallery-07-grid-after-viewer-add.png"))
 
-    # ⑦-1 동영상 공유 — 실제 동영상 File
-    page.click(".grid3 .ph >> nth=2")
+    # ⑦-1 동영상 공유 — 실제 동영상 File (동영상은 「위치 미분류」 패널의 첫 장)
+    page.click('.grid3 .ph[data-id="t1/clip3.mp4"]')
     page.wait_for_selector("#layer .viewer", timeout=4000)
     page.wait_for_timeout(400)
     out["동영상 열림"] = viewer_state(page)
@@ -980,13 +1012,13 @@ def run(pw, out):
     # ── 📍 장소 패널 관리 (관리자) ────────────────
     out["삭제 뒤 패널"] = panels(page)
 
-    # ⑩ 패널 제목 수정 — ✏️ 이름 수정
-    page.click('.galpanel[data-place="제천휴게소"] [data-act="gal:rename"]')
+    # ⑩ 패널 제목 수정 — ✏️ 이름 수정 (5장 이상 독립 패널인 하이원 리조트를 바꿉니다)
+    page.click('.galpanel[data-place="하이원 리조트"] [data-act="gal:rename"]')
     page.wait_for_selector('#layer .psheet', timeout=3000)
     out["이름 수정 시트"] = page.evaluate("""() => ({ open: !!document.querySelector('#layer .psheet'),
       text: (document.querySelector('#layer .psheet') || {}).innerText || '' })""")
     page.screenshot(path=os.path.join(SHOTS, "gallery-place-rename.png"))
-    page.fill('#layer .psheet .cplace', '제천휴게소(점심)')
+    page.fill('#layer .psheet .cplace', '하이원 리조트(스키장)')
     page.click('#layer .psheet [data-act="gal:rsave"]')
     page.wait_for_timeout(800)
     out["이름 수정 뒤"] = {"panels": panels(page), "meta": {k: dict(v) for k, v in META["places"].items()}}
@@ -998,14 +1030,15 @@ def run(pw, out):
     page.fill('#layer .psheet .cplace', '평창 휴게소')
     page.click('#layer .psheet [data-act="gal:addsave"]')
     page.wait_for_timeout(800)
-    out["패널 추가 뒤"] = {"panels": panels(page), "custom": list(META["customPlaces"]),
+    out["패널 추가 뒤"] = {"panels": panels(page), "groups": gal_groups(page),
+                       "custom": list(META["customPlaces"]),
                        "open": placebar_state(page)["openPanels"]}
     page.screenshot(path=os.path.join(SHOTS, "gallery-place-added.png"))
     # 다시 전체 펼침 (이어지는 장소 이동 단계들이 사진을 누를 수 있게)
     page.click('#galJumpBar .gjall')
     page.wait_for_timeout(300)
 
-    # ⑫ 사진 장소 이동 — 위치 미분류 사진을 뷰어 📍 로 「평창 휴게소」에
+    # ⑫ 사진 장소 이동 — 위치 미분류 사진을 뷰어 📍 로 「평창 휴게소」에(1장뿐이라 기타 일정으로 다시 합쳐짐)
     first_unclass = page.evaluate("""() => { const s = document.querySelector('.galpanel[data-place="위치 미분류"]');
       const ph = s && s.querySelector('.ph'); return { id: ph ? ph.dataset.id : '', total: s ? s.querySelectorAll('.ph').length : 0 }; }""")
     page.click('.galpanel[data-place="위치 미분류"] .ph')
@@ -1026,17 +1059,18 @@ def run(pw, out):
     page.screenshot(path=os.path.join(SHOTS, "gallery-place-picker.png"))
     page.click('#layer .csheet [data-act="gal:pset"][data-place="평창 휴게소"]')
     page.wait_for_timeout(800)
-    out["장소 이동 뒤"] = {"panels": panels(page), "meta": {k: dict(v) for k, v in META["places"].items()},
+    out["장소 이동 뒤"] = {"panels": panels(page), "groups": gal_groups(page),
+                       "meta": {k: dict(v) for k, v in META["places"].items()},
                        "state": viewer_state(page), "first": first_unclass}
     page.screenshot(path=os.path.join(SHOTS, "gallery-place-moved.png"))
     page.keyboard.press("Escape")
     page.wait_for_timeout(250)
 
-    # ⑬ 패널 삭제 — 사진은 지우지 않고 위치 미분류로
+    # ⑬ 패널 삭제 — 사진은 지우지 않고 위치 미분류로 (5장 이상이던 하이원 리조트 패널을 지움)
     unclass_before = page.evaluate("""() => { const s = document.querySelector('.galpanel[data-place="위치 미분류"]');
       return s ? s.querySelectorAll('.ph').length : 0; }""")
     grid_before = page.evaluate("() => document.querySelectorAll('.grid3 .ph').length")
-    page.click('.galpanel[data-place="평창 휴게소"] [data-act="gal:rmplace"]')
+    page.click('.galpanel[data-place="하이원 리조트(스키장)"] [data-act="gal:rmplace"]')
     page.wait_for_timeout(900)
     out["패널 삭제 뒤"] = {"panels": panels(page), "unclass_before": unclass_before, "grid_before": grid_before,
                        "grid": page.evaluate("() => document.querySelectorAll('.grid3 .ph').length")}
@@ -1077,7 +1111,8 @@ def run(pw, out):
         page.wait_for_timeout(120)
     page.wait_for_timeout(900)
     out["역지오코딩 업로드"] = {"url": UPLOAD_URLS[-1] if UPLOAD_URLS else "", "geoNew": len(GEO_CALLS) - geo_before2,
-                            "geoCall": GEO_CALLS[-1] if GEO_CALLS else "", "panels": panels(page)}
+                            "geoCall": GEO_CALLS[-1] if GEO_CALLS else "", "panels": panels(page),
+                            "groups": gal_groups(page)}
 
     # ⑯-1 위도·경도가 0,0 인 사진 — 위치 없음으로 보고 0,0 을 저장하지 않음(촬영시각만 남김)
     geo_before3 = len(GEO_CALLS)
@@ -1095,6 +1130,24 @@ def run(pw, out):
     out["0,0 GPS"] = {"url": UPLOAD_URLS[-1] if UPLOAD_URLS else "", "lat": zq.get("lat"), "lng": zq.get("lng"),
                     "place": zq.get("place"), "takenAt": zq.get("takenAt"),
                     "geoNew": len(GEO_CALLS) - geo_before3}
+
+    # ⑰ 「기타 일정」 안에서 5장을 넘기면 그 장소만 독립 패널로 자동 분리
+    #    M650 박물관 2장 + GPS 사진 3장(같은 좌표 → 400m 안 장소 재사용) = 5장
+    split_before = gal_groups(page)
+    for i in range(1, 4):
+        tmpm = os.path.join(tempfile.mkdtemp(), "m650-gps%d.jpg" % i)
+        with open(tmpm, "wb") as f:
+            f.write(exif_jpeg(37.2100, 128.8000))
+        page.evaluate("() => { document.getElementById('toasts').innerHTML = ''; }")
+        page.set_input_files("#galFile", [tmpm])
+        for _ in range(90):
+            if "1개 올렸습니다" in toast_text(page):
+                break
+            page.wait_for_timeout(120)
+        page.wait_for_timeout(450)
+    out["5장 넘김 분리"] = {"before": split_before, "after": gal_groups(page),
+                          "panels": panels(page), "bar": placebar_state(page)}
+    page.screenshot(path=os.path.join(SHOTS, "gallery-misc-split.png"))
 
     # ── 🎬 동영상 — 한 버튼으로 올리기 · GPS/시각으로 사진과 같은 장소 패널에 ──
     vids_before = video_panels(page)
@@ -1190,11 +1243,11 @@ def run(pw, out):
     out["가족 장소 패널"] = panels(page2)
     # 가족 화면도 기본 모두 접힘 · 같은 토글 · 상단 고정
     out["가족 장소 버튼"] = placebar_state(page2)
-    page2.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
+    page2.click('#galJumpBar .gjchip[data-place="기타 일정"]')
     page2.wait_for_timeout(350)
     out["가족 장소 선택"] = placebar_state(page2)
     page2.screenshot(path=os.path.join(SHOTS, "gallery-family-place-solo.png"))
-    page2.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
+    page2.click('#galJumpBar .gjchip[data-place="기타 일정"]')
     page2.wait_for_timeout(350)
     out["가족 장소 선택 해제"] = placebar_state(page2)
     page2.click('#galJumpBar .gjall')
@@ -1260,10 +1313,10 @@ def run(pw, out):
     page3.wait_for_selector(".galpanel", timeout=8000)
     page3.wait_for_timeout(300)
     out["공유 장소 버튼"] = placebar_state(page3)
-    page3.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
+    page3.click('#galJumpBar .gjchip[data-place="기타 일정"]')
     page3.wait_for_timeout(350)
     out["공유 장소 선택"] = placebar_state(page3)
-    page3.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
+    page3.click('#galJumpBar .gjchip[data-place="기타 일정"]')
     page3.wait_for_timeout(350)
     out["공유 장소 선택 해제"] = placebar_state(page3)
     page3.click('#galJumpBar .gjall')
@@ -1428,39 +1481,62 @@ def place_checks(out):
     geo_by = {p["place"]: p for p in geo["panels"]}
     fam = out["가족 화면"]
     famp = {p["place"]: p for p in out["가족 장소 패널"]}
+    grp0 = {g["place"]: g for g in out["장소 패널 초기 묶음"]}
+    grp_mv = {g["place"]: g for g in mv["groups"]}
+    grp_geo = {g["place"]: g for g in geo["groups"]}
+    split = out["5장 넘김 분리"]
+    sb = {g["place"]: g for g in split["before"]}
+    sa = {g["place"]: g for g in split["after"]}
     return {
-        "장소별 패널 분리 + 빈 장소 패널 + 위치 미분류 맨 뒤": names == ["하이원 리조트", "제천휴게소", "정선 아리랑시장", "위치 미분류"]
-            and [p["count"] for p in init] == [1, 1, 0, 1] and by["정선 아리랑시장"]["empty"]
-            and "📍 하이원 리조트" in by["하이원 리조트"]["head"] and "1장" in by["하이원 리조트"]["head"],
-        "패널에 장소·장수 표시(📍 … · N장)": all(p["head"].startswith("📍 ") for p in init),
-        "관리자만(잠금 해제 때) ✏️·🗑 · 툴바 ＋ 장소": out["잠금 해제"]["addPlace"] == 1
-            and all(by2[n]["edit"] and by2[n]["del"] for n in ["하이원 리조트", "제천휴게소", "정선 아리랑시장"])
+        "5장 이상은 독립 패널 · 1~4장은 「기타 일정」 하나로 · 위치 미분류는 따로":
+            names == ["하이원 리조트", "기타 일정", "정선 아리랑시장", "위치 미분류"]
+            and [p["count"] for p in init] == [6, 3, 0, 1] and by["정선 아리랑시장"]["empty"],
+        "기타 일정 — 1~4장 장소들의 사진이 원래 장소 순서대로 모임": grp0["기타 일정"]["misc"] is True
+            and grp0["기타 일정"]["places"] == ["제천휴게소", "M650 박물관"]
+            and grp0["기타 일정"]["ids"] == ["t1/photo7.svg", "t1/photo8.svg", "t1/photo9.svg"]
+            and grp0["기타 일정"]["count"] == 3 and grp0["하이원 리조트"]["misc"] is False,
+        "패널에 장소·장수 표시(📍 … · N장) · 기타 일정은 안에 든 장소를 title 로":
+            all(p["head"].startswith("📍 ") for p in init)
+            and by["하이원 리조트"]["head"] == "📍 하이원 리조트 6장"
+            and by["기타 일정"]["head"] == "📍 기타 일정 3장"
+            and by["기타 일정"]["title"] == "기타 일정 — 제천휴게소 · M650 박물관",
+        "관리자만(잠금 해제 때) ✏️·🗑 · 툴바 ＋ 장소 — 기타 일정엔 없음": out["잠금 해제"]["addPlace"] == 1
+            and all(by2[n]["edit"] and by2[n]["del"] for n in ["하이원 리조트", "정선 아리랑시장"])
+            and not by2["기타 일정"]["edit"] and not by2["기타 일정"]["del"]
             and not by2["위치 미분류"]["edit"] and not by2["위치 미분류"]["del"],
-        "✏️ 패널 이름 수정 → 모든 사진 place 갱신": "장소 이름 수정" in out["이름 수정 시트"]["text"]
-            and "제천휴게소(점심)" in ren_names and "제천휴게소" not in ren_names
-            and ren["meta"]["t1/photo2.svg"]["place"] == "제천휴게소(점심)",
-        "＋ 장소 → 사진 없는 패널이 저장됨": "평창 휴게소" in add_by and add_by["평창 휴게소"]["count"] == 0
-            and add_by["평창 휴게소"]["empty"] and "평창 휴게소" in add["custom"],
-        "뷰어 📍 장소 지정 → 그 패널로 이동": "평창 휴게소" in picker["chips"] and picker["open"]
-            and mv_by["평창 휴게소"]["count"] == 1
+        "기타 일정 패널 — 사진별 × 삭제 버튼은 그대로(3장)": by2["기타 일정"]["delBtns"] == 3,
+        "✏️ 패널 이름 수정 → 그 패널 사진 place 전부 갱신": "장소 이름 수정" in out["이름 수정 시트"]["text"]
+            and "하이원 리조트(스키장)" in ren_names and "하이원 리조트" not in ren_names
+            and ren["meta"]["t1/photo2.svg"]["place"] == "하이원 리조트(스키장)"
+            and ren["meta"]["t1/photo6.svg"]["place"] == "하이원 리조트(스키장)"
+            and ren["meta"].get("t1/photo7.svg") is None,
+        "＋ 장소 → 사진 없는 빈 패널이 그대로 독립 패널": "평창 휴게소" in add_by and add_by["평창 휴게소"]["count"] == 0
+            and add_by["평창 휴게소"]["empty"] and add_by["평창 휴게소"]["edit"]
+            and "평창 휴게소" in add["custom"],
+        "뷰어 📍 장소 지정 → 1~4장이면 개별 패널 없이 기타 일정으로": "평창 휴게소" in picker["chips"] and picker["open"]
+            and "평창 휴게소" not in mv_by
+            and "평창 휴게소" in grp_mv["기타 일정"]["places"] and grp_mv["기타 일정"]["count"] == 4
             and mv_by["위치 미분류"]["count"] == mv["first"]["total"] - 1
             and mv["meta"][mv["first"]["id"]]["place"] == "평창 휴게소",
-        "📍 장소 지정 칭 = 갤러리 장소 패널만(순서도 같음)": picker["open"]
-            and picker["chips"] == [p for p in picker["panels"] if p != "위치 미분류"] and len(picker["chips"]) >= 3,
+        "📍 장소 지정 칩 = 실제 등록 장소(기타 일정 안 러도 개별로, 가상 묶음은 제외)": picker["open"]
+            and picker["chips"] == ["하이원 리조트(스키장)", "제천휴게소", "M650 박물관",
+                                    "정선 아리랑시장", "평창 휴게소"]
+            and "기타 일정" not in picker["chips"] and "위치 미분류" not in picker["chips"],
         "📍 장소 지정 — 일정·정산 항목 제목은 칩에 없음": "아침 식사" in picker["items"]
             and "숙박 체크인" in picker["items"]
-            and not ({"아침 식사", "숙박 체크인", "위치 미분류"} & set(picker["chips"])),
+            and not ({"아침 식사", "숙박 체크인", "위치 미분류", "기타 일정"} & set(picker["chips"])),
         "📍 장소 지정 — 중복 없음 · 직접 입력+저장 그대로": picker["dupes"] == 0
             and picker["saveBtn"] and picker["labels"] == list(picker["chips"])
             and picker["head"].startswith("📍 장소 지정"),
-        "🗑 패널 삭제 → 사진은 위치 미분류로(안 지움)": "평창 휴게소" not in rm_names
-            and rm_by["위치 미분류"]["count"] == rm["unclass_before"] + 1
+        "🗑 패널 삭제 → 사진은 위치 미분류로(안 지움)": "하이원 리조트(스키장)" not in rm_names
+            and rm_by["위치 미분류"]["count"] == rm["unclass_before"] + 5
             and rm["grid"] == rm["grid_before"],
         "가족·공유 화면에는 장소 관리 버튼 없음": fam["addPlace"] == 0 and fam["panelEdit"] == 0
             and fam["panelDel"] == 0 and not any(p["edit"] or p["del"] for p in out["가족 장소 패널"])
             and out["가족 뷰어"]["placeDisplay"] == "none" and out["공유 뷰어"]["placeDisplay"] == "none",
-        "가족도 장소별 패널로 보임": "하이원 리조트" in famp and famp["하이원 리조트"]["count"] == 1
-            and famp["위치 미분류"]["count"] == 1,
+        "가족도 같은 묶음으로 보임(하이원 6 · 기타 일정 3 · 미분류 1)": famp["하이원 리조트"]["count"] == 6
+            and famp["기타 일정"]["count"] == 3 and famp["위치 미분류"]["count"] == 1
+            and not famp["기타 일정"]["edit"] and not famp["기타 일정"]["del"],
         "사진 0장에서도 ＋ 장소 → 빈 패널": out["사진 0장"]["empty"] and out["사진 0장"]["addPlace"]
             and len(out["사진 0장 빈 패널"]["panels"]) == 1
             and out["사진 0장 빈 패널"]["panels"][0]["place"] == "빈 장소 패널"
@@ -1469,13 +1545,23 @@ def place_checks(out):
         "EXIF GPS·촬영시각 파싱": ex.get("lat") == 37.2204 and ex.get("lng") == 128.8166
             and ex.get("takenAt") == "2026-12-13T15:04:05",
         "EXIF 사진 업로드 — lat·lng·place·takenAt 전송": upq.get("lat") == ["37.15"] and upq.get("lng") == ["128.2"]
-            and upq.get("place") == ["제천휴게소(점심)"] and upq.get("takenAt") == ["2026-12-13T15:04:05"],
-        "400m 안 장소 재사용 — 역지오코딩 안 부름": up["geoNew"] == 0 and up_by["제천휴게소(점심)"]["count"] == 2,
-        "먼 곳 GPS → 역지오코딩 장소로 패널": geo["geoNew"] == 1 and geoq.get("place") == ["정선 아리랑시장"]
-            and "lat=37.5" in geo["geoCall"] and "lon=127" in geo["geoCall"] and geo_by["정선 아리랑시장"]["count"] == 1,
+            and upq.get("place") == ["제천휴게소"] and upq.get("takenAt") == ["2026-12-13T15:04:05"],
+        "400m 안 장소 재사용 — 역지오코딩 안 부름": up["geoNew"] == 0 and up_by["기타 일정"]["count"] == 5,
+        "먼 곳 GPS → 역지오코딩 장소(1장)도 개별 패널 없이 기타 일정으로": geo["geoNew"] == 1
+            and geoq.get("place") == ["정선 아리랑시장"]
+            and "lat=37.5" in geo["geoCall"] and "lon=127" in geo["geoCall"]
+            and "정선 아리랑시장" not in {p["place"] for p in geo["panels"]}
+            and "정선 아리랑시장" in grp_geo["기타 일정"]["places"]
+            and grp_geo["기타 일정"]["count"] == up_by["기타 일정"]["count"] + 1,
         "0,0 GPS 사진 → 위치 없이 업로드(0,0 저장 안 함)": out["0,0 GPS"]["lat"] is None
             and out["0,0 GPS"]["lng"] is None and out["0,0 GPS"]["place"] is None
             and out["0,0 GPS"]["takenAt"] == ["2026-12-13T15:04:05"] and out["0,0 GPS"]["geoNew"] == 0,
+        "기타 일정에서 5장을 넘기면 독립 패널로 자동 분리": sa["M650 박물관"]["misc"] is False
+            and sa["M650 박물관"]["count"] == 5
+            and "M650 박물관" not in sa["기타 일정"]["places"]
+            and "M650 박물관" in sb["기타 일정"]["places"] and sb.get("M650 박물관") is None
+            and sa["기타 일정"]["count"] == sb["기타 일정"]["count"] - 2
+            and "📍 M650 박물관 (5)" in split["bar"]["chips"],
     }
 
 
@@ -1489,19 +1575,19 @@ def lock_checks(out):
         "잠금 상태 — 장소 이름수정(✏️)·삭제(🗑) 버튼 없음": L["lockBtn"] == "🔒" and L["lockOn"] is False
             and L["panels"] == 4 and L["panelEdit"] == 0 and L["panelDel"] == 0
             and L["geditText"] == "" and L["gdelText"] == "",
-        "잠금 상태 — 사진별 ✕ 삭제 버튼 없음": L["photoTotal"] == 3 and L["photoDel"] == 0,
+        "잠금 상태 — 사진별 ✕ 삭제 버튼 없음": L["photoTotal"] == 10 and L["photoDel"] == 0,
         "잠금 상태 — ＋ 장소 도 숨김 · ＋ 사진·영상은 그대로": L["addPlace"] == 0
             and L["addPhoto"] == 1 and L["videoBtn"] == 0 and L["settingsBtn"] == 1
             and "＋ 사진·영상" in L["toolbar"] and "🎬" not in L["toolbar"] and "＋ 장소" not in L["toolbar"],
         "잠금 상태 뷰어 — 삭제·장소 지정 숨김 · ＋·댓글·공유는 그대로": V["open"] and V["delDisplay"] == "none"
             and V["placeDisplay"] == "none" and V["addAct"] == "gal:pick" and V["addBtn"] == "＋"
-            and V["cmt"].startswith("💬 댓글") and V["grid"] == 3,
+            and V["cmt"].startswith("💬 댓글") and V["grid"] == 10,
         "잠금 해제 — ✏️·🗑 아이콘만(글자 없음) · aria/title 유지": U["lockBtn"] == "🔓" and U["lockOn"] is True
-            and U["panelEdit"] == 3 and U["panelDel"] == 3
+            and U["panelEdit"] == 2 and U["panelDel"] == 2
             and U["geditText"] == "✏️" and U["gdelText"] == "🗑"
             and U["geditAria"] == "장소 이름 수정" and U["geditTitle"] == "장소 이름 수정"
             and U["gdelAria"] == "장소 패널 삭제" and "이름 수정" not in U["toolbar"],
-        "잠금 해제 — 사진별 ✕ 삭제 버튼 · ＋ 장소 보임": U["photoTotal"] == 3 and U["photoDel"] == 3
+        "잠금 해제 — 사진별 ✕ 삭제 버튼 · ＋ 장소 보임": U["photoTotal"] == 10 and U["photoDel"] == 10
             and U["addPlace"] == 1 and U["addPhoto"] == 1,
         "다시 잠그면 편집 아이콘이 즉시 사라짐": R["lockOn"] is False and R["panelEdit"] == 0
             and R["panelDel"] == 0 and R["photoDel"] == 0 and R["addPlace"] == 0
@@ -1526,13 +1612,13 @@ def media_checks(out):
     done = (mp["done"] or [{}])[0]
     sizes = sorted([p["size"] for p in parts])
     return {
-        "영상 GPS(©xyz) → 400m 안 사진 장소 패널에 함께": gps.get("제천휴게소(점심)", {}).get("videos") == 1
-            and gps["제천휴게소(점심)"]["count"] == before["제천휴게소(점심)"]["count"] + 1
-            and urllib.parse.unquote(gq.get("place", [""])[0]) == "제천휴게소(점심)"
+        "영상 GPS(©xyz) → 400m 안 사진 장소(기타 일정)에 함께": gps["기타 일정"]["videos"] == before["기타 일정"]["videos"] + 1
+            and gps["기타 일정"]["count"] == before["기타 일정"]["count"] + 1
+            and urllib.parse.unquote(gq.get("place", [""])[0]) == "제천휴게소"
             and gq.get("lat") == ["37.15"] and gq.get("lng") == ["128.2"]
             and g["types"][-1]["type"] == "video/mp4",
-        "GPS 없는 영상 → 촬영 시각(±2시간) 가까운 사진 장소로": tmap.get("제천휴게소(점심)", {}).get("videos") == 2
-            and urllib.parse.unquote(tq.get("place", [""])[0]) == "제천휴게소(점심)"
+        "GPS 없는 영상 → 촬영 시각(±2시간) 가까운 사진 장소로": tmap["기타 일정"]["videos"] == before["기타 일정"]["videos"] + 2
+            and urllib.parse.unquote(tq.get("place", [""])[0]) == "제천휴게소"
             and "lat" not in tq and tch["types"][-1]["type"] == "video/mp4",
         "큰 동영상 9MB → 멀티파트 2조각(8MB+1MB) · 완료": big_init.get("type") == "video/mp4"
             and len(parts) == 2 and sizes == [1024 * 1024, 8 * 1024 * 1024]
@@ -1575,7 +1661,7 @@ def panel_checks(out):
     shr_scroll = out["공유 스크롤 뒤 버튼 줄"]
     empty = out["사진 0장"]
     empty_panel = out["사진 0장 빈 패널"]
-    ALL = ["하이원 리조트", "제천휴게소", "정선 아리랑시장", "위치 미분류"]
+    ALL = ["하이원 리조트", "기타 일정", "정선 아리랑시장", "위치 미분류"]
 
     def chip(name):
         return "📍 " + name
@@ -1583,8 +1669,8 @@ def panel_checks(out):
     def open_of(state, place):
         return next((p for p in state["panels"] if p["place"] == place), None)
 
-    def only_open(state, place):
-        return state["openPanels"] == [place] and state["visibleThumbs"] == 1
+    def only_open(state, place, n=1):
+        return state["openPanels"] == [place] and state["visibleThumbs"] == n
 
     def all_closed(state):
         return state["openPanels"] == [] and state["visibleThumbs"] == 0 and state["on"] == [] \
@@ -1592,7 +1678,7 @@ def panel_checks(out):
                     for p in state["panels"])
 
     def all_open(state):
-        return state["openPanels"] == ALL and state["visibleThumbs"] == 3 and state["on"] == ["전체"]
+        return state["openPanels"] == ALL and state["visibleThumbs"] == 10 and state["on"] == ["전체"]
 
     def stuck(state):
         """스크롤해도 탭 줄 바로 아래에 붙어 있고(z-index·불투명 배경), 탭 줄을 가리지 않음"""
@@ -1602,8 +1688,8 @@ def panel_checks(out):
                 and b["zIndex"] == "23" and b["bg"] == "rgb(247, 251, 255)")
 
     return {
-        "📍 장소 버튼 줄 — 전체 + 장소마다 📍 이름 (N)": first["shown"]
-            and first["chips"] == ["전체", chip("하이원 리조트") + " (1)", chip("제천휴게소") + " (1)",
+        "📍 장소 버튼 줄 — 전체 + 장소마다 📍 이름 (N) · 기타 일정은 (총 N)": first["shown"]
+            and first["chips"] == ["전체", chip("하이원 리조트") + " (6)", chip("기타 일정") + " (총 3)",
                                   chip("정선 아리랑시장") + " (0)", chip("위치 미분류") + " (1)"]
             and all(a == "gal:solo" for a in first["acts"]),
         "장소 버튼 줄 — 한 줄 가로 스크롤 · 탭 줄 아래 (안 가림)": first["bar"]["overflowX"] == "auto"
@@ -1613,28 +1699,28 @@ def panel_checks(out):
         "장소 버튼 줄 — position: sticky · z-index 23 · 불투명 배경": first["bar"]["position"] == "sticky"
             and first["bar"]["zIndex"] == "23" and first["bar"]["bg"] == "rgb(247, 251, 255)",
         "갤러리 처음엔 모든 장소 패널이 접힌 상태(▸) · 전체 버튼 off": all_closed(first),
-        "장소 버튼 → 그 장소만 펼치고 나머지는 접힘(사진도 숨김)": only_open(solo, "제천휴게소")
-            and solo["on"] == [chip("제천휴게소") + " (1)"]
+        "장소 버튼 → 그 장소만 펼치고 나머지는 접힘(사진도 숨김)": only_open(solo, "기타 일정", 3)
+            and solo["on"] == [chip("기타 일정") + " (총 3)"]
             and all(p["bodyHidden"] and p["caret"] == "▸" and p["aria"] == "false"
-                    for p in solo["panels"] if p["place"] != "제천휴게소"),
+                    for p in solo["panels"] if p["place"] != "기타 일정"),
         "같은 장소 버튼을 한 번 더 → 모든 패널 접힘(선택 해제)": all_closed(unsolo),
-        "다른 장소 버튼을 누르면 그 장소만(앞서 펼친 것은 접힘)": only_open(other, "하이원 리조트")
-            and other["on"] == [chip("하이원 리조트") + " (1)"],
+        "다른 장소 버튼을 누르면 그 장소만(앞서 펼친 것은 접힘)": only_open(other, "하이원 리조트", 6)
+            and other["on"] == [chip("하이원 리조트") + " (6)"],
         "「전체」 버튼 → 모두 펼침": all_open(allbtn),
         "「전체」 버튼을 한 번 더 → 모두 접힘": all_closed(allbtn2),
-        "모두 접힘에서 제목 줄을 누르면 그 패널만 펼침": only_open(headopen, "하이원 리조트")
-            and headopen["on"] == [chip("하이원 리조트") + " (1)"],
+        "모두 접힘에서 제목 줄을 누르면 그 패널만 펼침": only_open(headopen, "하이원 리조트", 6)
+            and headopen["on"] == [chip("하이원 리조트") + " (6)"],
         "한 장소만 보던 중 그 제목 줄을 다시 → 모두 접힘": all_closed(headclose),
         "전체 펼침에서 제목 줄 클릭 → 그 패널만 접힘(▸) · 다른 패널 그대로": open_of(folded, "하이원 리조트")["closed"]
             and open_of(folded, "하이원 리조트")["bodyHidden"]
             and open_of(folded, "하이원 리조트")["caret"] == "▸"
-            and open_of(folded, "제천휴게소")["caret"] == "▾" and not open_of(folded, "제천휴게소")["closed"]
-            and folded["visibleThumbs"] == 2 and folded["docH"] < allbtn["docH"] and folded["on"] == [],
+            and open_of(folded, "기타 일정")["caret"] == "▾" and not open_of(folded, "기타 일정")["closed"]
+            and folded["visibleThumbs"] == 4 and folded["docH"] < allbtn["docH"] and folded["on"] == [],
         "✏️ 이름 수정 버튼은 접기/펼치기를 같이 누르지 않음": admin["sheet"]
-            and open_of(admin["state"], "제천휴게소")["caret"] == "▾"
-            and open_of(admin["state"], "제천휴게소")["aria"] == "true"
-            and open_of(admin["state"], "하이원 리조트")["closed"],
-        "접힌 패널 제목 줄을 다시 누르면 펼쳐짐": len(refold["openPanels"]) == 4 and refold["visibleThumbs"] == 3,
+            and open_of(admin["state"], "하이원 리조트")["caret"] == "▸"
+            and open_of(admin["state"], "하이원 리조트")["closed"]
+            and open_of(admin["state"], "기타 일정")["caret"] == "▾" and not open_of(admin["state"], "기타 일정")["closed"],
+        "접힌 패널 제목 줄을 다시 누르면 펼쳐짐": len(refold["openPanels"]) == 4 and refold["visibleThumbs"] == 10,
         "아래로 스크롤해도 장소 버튼 줄은 탭 줄 바로 아래에 상단 고정": stuck(scrolled)
             and scrolled["bar"]["bottom"] <= scrolled["tab"]["bottom"] + scrolled["bar"]["h"] + 1,
         "장소 버튼 줄 가로 스크롤(맨 끝까지 밀림)": hscroll["bar"]["scrollLeft"] > 0
@@ -1644,12 +1730,12 @@ def panel_checks(out):
         "다른 탭을 갔다 다시 들어오면 모두 접힌 기본 상태": all_closed(reentry),
         "이어지는 단계를 위한 전체 펼침": all_open(after),
         "가족 공유(?family=) — 기본 모두 접힘 · sticky": all_closed(fam) and fam["bar"]["position"] == "sticky",
-        "가족 공유 — 장소 버튼만 펼침 · 다시 누르면 모두 접힘": only_open(fam_solo, "제천휴게소")
-            and fam_solo["on"] == [chip("제천휴게소") + " (1)"] and all_closed(fam_unsolo),
+        "가족 공유 — 장소 버튼만 펼침 · 다시 누르면 모두 접힘": only_open(fam_solo, "기타 일정", 3)
+            and fam_solo["on"] == [chip("기타 일정") + " (총 3)"] and all_closed(fam_unsolo),
         "가족 공유 — 전체 펼침 · 제목 줄로 접기": all_open(fam_all) and fam_fold["panels"]
             and open_of(fam_fold, "하이원 리조트")["closed"],
         "공유(?share=) — 기본 모두 접힘 · sticky": all_closed(shr) and shr["bar"]["position"] == "sticky",
-        "공유(?share=) — 장소 버튼 토글 · 전체 펼침": only_open(shr_solo, "제천휴게소") and all_closed(shr_unsolo)
+        "공유(?share=) — 장소 버튼 토글 · 전체 펼침": only_open(shr_solo, "기타 일정", 3) and all_closed(shr_unsolo)
             and all_open(shr_all),
         "공유(?share=) — 스크롤에도 탭 줄 아래 고정": stuck(shr_scroll),
         "장소 패널 없으면 버튼 줄 숨김 · 빈 패널 만들면 다시 보임": empty["jumpBar"] is False
@@ -1669,7 +1755,7 @@ def main():
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
     inp = out["입력·버튼"]
-    n1 = out["업로드"]["items"]            # 처음 3장 + 올린 3장
+    n1 = out["업로드"]["items"]            # 처음 10장 + 올린 3장
     ups = out["업로드"]
     add = out["뷰어에서 추가"]
     fam = out["가족 화면"]
@@ -1680,14 +1766,15 @@ def main():
             and "＋ 사진·영상" in inp["toolbar"] and "🎬" not in inp["toolbar"],
         "＋ 사진·영상 → galFile 하나": out["버튼이 연 input"] == ["galFile"],
         "올리는 중… 1 / 3 표시": any("올리는 중" in s and "1 / 3" in s for s in ups["statusSeen"]),
-        "올린 뒤 토스트 + 목록 6장": "3개 올렸습니다" in ups["toast"] and ups["grid"] == 6,
+        "올린 뒤 토스트 + 목록 13장": "3개 올렸습니다" in ups["toast"] and ups["grid"] == 13,
         "뷰어 1 / N": out["열림"]["count"] == "1 / %d" % n1 and out["열림"]["prevDisabled"] and not out["열림"]["nextDisabled"],
         "vbody touch-action pan-y": out["열림"]["touchAction"] == "pan-y",
         "하단 안전영역 padding": out["열림"]["vnavPadBottom"].startswith("14px"),
         "가장자리 화살표 44px": out["열림"]["vswW"] >= 44,
         "마우스 드래그 → 2 / N": out["마우스 드래그 왼쪽"]["count"] == "2 / %d" % n1,
-        "› 버튼 → 3 / N + 동영상": out["› 버튼"]["count"] == "3 / %d" % n1 and out["› 버튼"]["vwrap"],
-        "동영상은 직접 그린 재생 버튼(기본 컨트롤 없음)": out["› 버튼"]["playBtn"] and out["› 버튼"]["vidControls"] is False,
+        "› 버튼 → 3 / N + 사진": out["› 버튼"]["count"] == "3 / %d" % n1 and out["› 버튼"]["tag"] == "IMG",
+        "동영상은 직접 그린 재생 버튼(기본 컨트롤 없음)": out["동영상 열림"]["vwrap"]
+            and out["동영상 열림"]["playBtn"] and out["동영상 열림"]["vidControls"] is False,
         "← 키 → 2 / N": out["← 키"]["count"] == "2 / %d" % n1,
         "→ 키 → 3 / N": out["→ 키"]["count"] == "3 / %d" % n1,
         "연속 ← ← → 1 / N": out["첫 장"]["count"] == "1 / %d" % n1 and out["첫 장"]["prevDisabled"],
@@ -1700,16 +1787,17 @@ def main():
         "뷰어 안에서 추가 → 장 수 증가": add["state"]["count"] == "2 / %d" % (n1 + 1) and add["state"]["open"],
         "뷰어 안 추가 진행 문구 보임": any("올리는 중" in s for s in add["seen"]),
         "Esc 닫기 + 스크롤 복구": out["닫힘"]["layer"] == 0 and out["닫힘"]["overflow"] == "" and not out["닫힘"]["hasModal"],
-        "동영상에서 ‹ 로 이전": out["동영상 열림"]["vwrap"] and out["동영상에서 ‹"]["count"] == "2 / %d" % (n1 + 1),
+        "동영상 열기 → 10 / N": out["동영상 열림"]["vwrap"] and out["동영상 열림"]["count"] == "10 / %d" % (n1 + 1),
+        "동영상에서 ‹ 로 이전": out["동영상에서 ‹"]["count"] == "9 / %d" % (n1 + 1),
         "뷰어에서 삭제 → 장 수·목록 감소": out["삭제"]["before"] == "1 / %d" % (n1 + 1)
             and out["삭제"]["state"]["count"] == "1 / %d" % n1 and out["삭제"]["grid"] == n1,
         "가족 화면 같은 버튼": fam["fileAccept"] == "image/*,video/*" and fam["fileMultiple"]
             and "＋ 사진·영상" in fam["toolbar"] and fam["videoInput"] is False,
         "가족 삭제 버튼 숨김": fam["delBtns"] == 0 and out["가족 뷰어"]["delDisplay"] == "none",
-        "가족 뷰어 ‹ › · 스와이프": out["가족 뷰어"]["count"] == "1 / 3" and out["가족 뷰어 다음"]["count"] == "2 / 3"
-            and out["가족 뷰어 스와이프"]["count"] == "3 / 3",
-        "가족 뷰어 ＋ → 추가": out["가족 뷰어 ＋"] == ["galFile"] and fam_after["state"]["count"] == "3 / 5",
-        "공유(share) 뷰어 동작": out["공유 뷰어"]["count"] == "1 / 3" and out["공유 뷰어 다음"]["count"] == "2 / 3"
+        "가족 뷰어 ‹ › · 스와이프": out["가족 뷰어"]["count"] == "1 / 10" and out["가족 뷰어 다음"]["count"] == "2 / 10"
+            and out["가족 뷰어 스와이프"]["count"] == "3 / 10",
+        "가족 뷰어 ＋ → 추가": out["가족 뷰어 ＋"] == ["galFile"] and fam_after["state"]["count"] == "3 / 12",
+        "공유(share) 뷰어 동작": out["공유 뷰어"]["count"] == "1 / 10" and out["공유 뷰어 다음"]["count"] == "2 / 10"
             and out["공유 뷰어"]["addAct"] == "gal:pick",
         "콘솔 오류 0": not out["모바일 콘솔 오류"] and not out["가족 콘솔 오류"] and not out["공유 콘솔 오류"],
     }
