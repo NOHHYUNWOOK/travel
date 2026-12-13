@@ -606,7 +606,13 @@ def run(pw, out):
     page.wait_for_timeout(350)
     out["장소 선택"] = placebar_state(page)
     page.screenshot(path=os.path.join(SHOTS, "gallery-place-solo.png"))
+    # 한 장소만 보던 중 그 제목 줄을 누르면 전체 펼침 — 사진이 다 사라지는 빈 화면이 되지 않게
+    page.click('.galpanel[data-place="제천휴게소"] .ghead .gp')
+    page.wait_for_timeout(300)
+    out["한 장소 보다가 제목 줄"] = placebar_state(page)
     # 같은 장소 버튼을 다시 누르면 전체 펼침
+    page.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
+    page.wait_for_timeout(300)
     page.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
     page.wait_for_timeout(350)
     out["장소 선택 해제"] = placebar_state(page)
@@ -1225,6 +1231,9 @@ def panel_checks(out):
             and solo["on"] == [chip("제천휴게소") + " (1)"]
             and all(p["bodyHidden"] and p["caret"] == "▸" and p["aria"] == "false"
                     for p in solo["panels"] if p["place"] != "제천휴게소"),
+        "한 장소만 보다가 그 제목 줄을 누르면 전체 펼침(빈 화면 안 됨)": len(out["한 장소 보다가 제목 줄"]["openPanels"]) == 4
+            and out["한 장소 보다가 제목 줄"]["visibleThumbs"] == 3
+            and out["한 장소 보다가 제목 줄"]["on"] == ["전체"],
         "같은 장소 버튼 다시 누르면 전체 펼침": unsolo["openPanels"]
             == ["하이원 리조트", "제천휴게소", "정선 아리랑시장", "위치 미분류"] and unsolo["visibleThumbs"] == 3
             and unsolo["on"] == ["전체"],

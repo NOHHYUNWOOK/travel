@@ -502,10 +502,11 @@
     const st = uiState(t);
     const all = jumpGroups(G.cache[t.id] || []).map(g => g.place);
     if (st.solo) {
-      /* 한 장소만 보던 중 — 다른 곳을 누르면 그곳만 펼치고, 보던 곳을 다시 누르면 접습니다 */
+      /* 한 장소만 보던 중 — 다른 곳을 누르면 그곳만 펼치고,
+         보던 그 장소를 다시 누르면 사진이 다 사라지지 않게 전체 펼침으로 돌아갑니다 */
       const was = st.solo; st.solo = '';
-      all.forEach(p => { st.closed[p] = true; });
-      if (place !== was) st.closed[place] = false;
+      if (place === was) { st.closed = {}; }
+      else { all.forEach(p => { st.closed[p] = true; }); st.closed[place] = false; }
     } else {
       st.closed[place] = !st.closed[place];
     }
