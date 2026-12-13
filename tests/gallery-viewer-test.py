@@ -79,6 +79,11 @@ def route_handler(route):
                       "uploaded": int(time.time() * 1000)})
         route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True, "key": "t1/" + name}))
         return
+    if "/object" in url and route.request.method == "DELETE":
+        key = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("key", [""])[0]
+        ITEMS[:] = [x for x in ITEMS if x["key"] != key]
+        route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True}))
+        return
     if url.rstrip("/").endswith("/list") or "/list?" in url:
         route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True, "items": ITEMS}))
         return
@@ -236,6 +241,7 @@ def run(pw, out):
     errors = []
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
+    page.on("dialog", lambda d: d.accept())
     page.route("**/r2mock.workers.dev/**", route_handler)
     seed_page(page)
     open_gallery(page)
@@ -333,6 +339,18 @@ def run(pw, out):
     page.click("#layer .vsw.prev")
     page.wait_for_timeout(450)
     out["동영상에서 ‹"] = viewer_state(page)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+
+    # ⑨ 뷰어에서 삭제 — 확인을 누르면 보던 자리에서 장 수가 줄고, 목록도 같이 줄어야 함
+    page.click(".grid3 .ph")
+    page.wait_for_selector("#layer .viewer", timeout=4000)
+    page.wait_for_timeout(400)
+    before = viewer_state(page)["count"]
+    page.click("#layer .vdel")
+    page.wait_for_timeout(1400)
+    out["삭제"] = {"before": before, "state": viewer_state(page),
+                   "grid": page.evaluate("() => document.querySelectorAll('.grid3 .ph').length")}
     page.keyboard.press("Escape")
     page.wait_for_timeout(200)
 
@@ -447,6 +465,8 @@ def main():
         "뷰어 안 추가 진행 문구 보임": any("올리는 중" in s for s in add["seen"]),
         "Esc 닫기 + 스크롤 복구": out["닫힘"]["layer"] == 0 and out["닫힘"]["overflow"] == "" and not out["닫힘"]["hasModal"],
         "동영상에서 ‹ 로 이전": out["동영상 열림"]["vwrap"] and out["동영상에서 ‹"]["count"] == "2 / %d" % (n1 + 1),
+        "뷰어에서 삭제 → 장 수·목록 감소": out["삭제"]["before"] == "1 / %d" % (n1 + 1)
+            and out["삭제"]["state"]["count"] == "1 / %d" % n1 and out["삭제"]["grid"] == n1,
         "가족 화면 같은 버튼": fam["fileAccept"] == "image/*" and fam["fileMultiple"] and "＋ 사진 추가" in fam["toolbar"] and fam["videoMultiple"],
         "가족 삭제 버튼 숨김": fam["delBtns"] == 0 and out["가족 뷰어"]["delDisplay"] == "none",
         "가족 뷰어 ‹ › · 스와이프": out["가족 뷰어"]["count"] == "1 / 3" and out["가족 뷰어 다음"]["count"] == "2 / 3"
