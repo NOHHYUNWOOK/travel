@@ -36,7 +36,7 @@ function moveByOf(it) {
 function moveById(it) { const v = moveByOf(it); return v ? (MOVEBY.find(m => m.v === v) || null) : null; }
 function moveByIcon(it) { const m = moveById(it); return m ? m.ic : ''; }
 function moveByLabel(it) { const m = moveById(it); return m ? m.nm : ''; }
-const BUILD = '2026-12-07b';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+const BUILD = '2026-12-14';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -97,7 +97,9 @@ const DATA_URL_DEFAULT = 'https://api.github.com/repos/NOHHYUNWOOK/travel-data/c
 const DATA_FILE = 'trips.json';
 
 const ST = { v: 1, years: [], trips: [], kinds: ['이동', '식사', '일정'], parks: ['도보', '매장앞'], updatedAt: 0, r2: null, shares: {}, family: null };
-const UI = { view: 'home', year: null, tripId: null, tab: 'schedule', settled: false, mobile: false, itemModal: null };
+const UI = { view: 'home', year: null, tripId: null, tab: 'schedule', settled: false, mobile: false, itemModal: null,
+  /* 💰 정산 탭 체크 선택 — 여행별로 항목 id 를 담아 두고, 다시 그려도 그대로 유지합니다 */
+  settleSel: { trip: '', ids: {} } };
 /* 🔒 편집 잠금 — 상단 탭 줄 맨 오른쪽(💰 정산 옆)의 자물쇠 하나로 모든 탭의 편집 모드를 함께 켜고 끕니다(기본은 잠금).
    잠금을 푼 동안에만 일정·주차·준비물의 수정(편집·추가·삭제·끌어서 순서·칸 너비·인라인 입력)이 됩니다.
    💰 정산은 지문(WebAuthn)·비밀번호로 여는 보안 잠금이 따로 있어, 그것을 풀고 편집까지 풀어야 고칠 수 있습니다.
@@ -158,6 +160,9 @@ function normItem(o) {
     pack: Array.isArray(o.pack) ? o.pack.filter(Boolean) : [],
     budget: o.budget == null ? '' : String(o.budget),
     spend: o.spend == null ? '' : String(o.spend),
+    /* 💰 정산 탭에서만 보이는 집행내역 메모 — 일정 탭 메모(it.memo)와 완전히 따로 둡니다.
+       일정 탭·가족/공유 화면은 it.memo 만 쓰고, 공유 스냅샷도 이 칸을 담지 않습니다. */
+    settleMemo: o.settleMemo == null ? '' : String(o.settleMemo),
   };
   /* 결제건 행 — 일정·주차·준비물 탭에는 나오지 않고 정산 탭과 정산 통계에만 들어갑니다 */
   if (exp) it.spendOnly = true;
@@ -1487,7 +1492,11 @@ function renderTripView() {
   if (shareMode() && UI.tab === 'packing') paintPackStatus();
   /* 정산 잠금 화면이면 지문 칸을 같은 차례에 바로 그립니다 — 지연을 두지 않아야 탭 클릭 제스처
      안에서 navigator.credentials.get() 을 실행할 수 있습니다. */
-  if (!shareMode() && UI.tab === 'settle' && !UI.settled) bioPaint();
+  if (!shareMode() && UI.tab === 'settle') {
+    if (!UI.settled) bioPaint();
+    /* 정산 화면 — 상단 고정 바로가기는 탭 줄 높이를 재서 붙이고, 체크 선택 표시를 그 위에 다시 칩니다 */
+    else { syncTabbarH(); paintSettleSel(); }
+  }
 }
 
 function grid(t, variant) { return UI.mobile ? mobileSchedule(t, variant) : tableHtml(t, variant); }
@@ -1632,10 +1641,12 @@ function tableHtml(t, variantIn) {
   /* 주차·준비물 탭은 ✎ 편집 버튼이 없어져 열 자체를 만들지 않고(칸에 바로 입력·행을 눌러 편집 창),
      관리 열은 일정 탭의 ⠿ 순서 손잡이 하나뿐입니다. 잠금(🔒)이면 어느 탭이든 열이 없습니다 */
   const hasActCol = variant === 'schedule' && !readOnly && editOn;   /* ⠿ 순서 손잡이만 있는 슬림 열 */
+  /* 💰 정산 탭에서만 — 잠금을 풀었을 때(🔓) 항목을 골라 체크하는 칸(글자 없이 상자 하나) */
+  const selCol = variant === 'settle' && editOn && !readOnly;
   const groups = groupsOf(t, variant === 'settle');
   const cols = COLS[variant] || [];
-  const heads = [{ key: 'date', label: '일정', cls: 'c-date', span: 2 },
-    { key: 'kind', label: '구분', cls: 'c-kind' }, { key: 'title', label: '항목', cls: '' }]
+  const heads = (selCol ? [{ key: 'sel', label: '', cls: 'c-sel' }] : []).concat([{ key: 'date', label: '일정', cls: 'c-date', span: 2 },
+    { key: 'kind', label: '구분', cls: 'c-kind' }, { key: 'title', label: '항목', cls: '' }])
     .concat(cols.map(c => ({ key: c.key, label: c.label, cls: c.cls || '' })))
     .concat(hasActCol ? [{ key: 'act', label: '관리', cls: 'c-act slim' }] : []);
   /* 칸 너비 손잡이는 편집 모드(🔓)에서만 — 잠금 상태에서는 실수로 너비가 바뀌지 않습니다 */
@@ -1658,7 +1669,8 @@ function tableHtml(t, variantIn) {
          안쪽의 주차요금 입력·주차장 이름·📍 지도 링크 클릭은 그대로 통과시킵니다(클릭 처리부에서 걸러 냄) */
       const rowTap = r.item && !readOnly && editOn && (variant === 'schedule' || variant === 'park' || variant === 'packing' || variant === 'settle');
       h += '<tr' + (r.item ? ' data-id="' + r.item.id + '"' : '') + (rowTap ? ' data-act="item:edit"' : '') + (idx === 0 ? ' class="daytop"' : '') + '>';
-      if (idx === 0) h += '<td class="datecell" rowspan="' + rows.length + '">' + dNum(g.date) + '<span class="dw">(' + dDayName(g.date) + ')</span></td>';
+      if (selCol) h += '<td class="c-sel">' + (r.item ? settleCkHtml(t, r.item) : '') + '</td>';
+      if (idx === 0) h += '<td class="datecell"' + (variant === 'settle' ? ' id="settleDay-' + g.date + '"' : '') + ' rowspan="' + rows.length + '">' + dNum(g.date) + '<span class="dw">(' + dDayName(g.date) + ')</span></td>';
       if (idx === 0 || rows[idx - 1].slot !== r.slot) h += '<td class="slotcell" rowspan="' + spans[r.slot] + '">' + r.slot + '</td>';
       if (!r.item) {
         const canAdd = !readOnly && editOn && variant === 'schedule';   /* 항목 추가는 일정 탭에서만 */
@@ -1672,7 +1684,7 @@ function tableHtml(t, variantIn) {
         ? '<span class="tsub">' + esc(it.memo) + '</span>' : '';
       const expTag = (variant === 'settle' && isExp(it)) ? '<span class="exptag">💳 결제</span>' : '';
       h += '<td class="c-kind">' + (variant === 'settle' && editOn ? kindSelect(it) : badge(it.kind)) + '</td>' +
-        '<td class="tcell">' + expTag + esc(it.title) + preview + '</td>';
+        '<td class="tcell">' + (variant === 'settle' && editOn ? settleMemoBtn(it) : '') + expTag + esc(it.title) + (variant === 'settle' ? settleMemoText(it) : '') + preview + '</td>';
       if (variant === 'memo') h += '<td>' + ((readOnly || !editOn)
         ? (it.memo ? '<span class="roc roc-memo">' + esc(it.memo) + '</span>' : '<span style="color:#c6d3e2">—</span>')
         : '<textarea class="cell-input cell-memo" data-memo="' + it.id + '" rows="1" placeholder="메모">' + esc(it.memo) + '</textarea>') + '</td>';
@@ -1710,7 +1722,7 @@ function tableHtml(t, variantIn) {
   h += '</tbody>';
   if (variant === 'settle') {
     const total = sumS - sumB;
-    h += '<tfoot><tr><td colspan="4" style="text-align:right;color:#475569">총합</td>' +
+    h += '<tfoot><tr><td colspan="' + (4 + (selCol ? 1 : 0)) + '" style="text-align:right;color:#475569">총합</td>' +
       '<td class="c-money">' + fmtWon(sumB) + '</td><td class="c-money">' + fmtWon(sumS) + '</td>' +
       '<td class="c-money">' + (hasMoney ? diffSpan(total) : '–') + '</td></tr></tfoot>';
   } else if (variant === 'park') {
@@ -1741,7 +1753,7 @@ function mobileDays(t, variantIn) {
   const chk = packChecks(t);
   return groups.map(g => {
     const cnt = g.slots.reduce((n, s) => n + s.items.length, 0);
-    let h = '<div class="mday"><div class="mdate">' + dNum(g.date) + ' <span class="dw">(' + dDayName(g.date) + ')</span><span class="spacer"></span><span class="cnt">' + cnt + '개</span></div>';
+    let h = '<div class="mday"' + (variant === 'settle' ? ' id="settleDay-' + g.date + '"' : '') + '><div class="mdate">' + dNum(g.date) + ' <span class="dw">(' + dDayName(g.date) + ')</span><span class="spacer"></span><span class="cnt">' + cnt + '개</span></div>';
     g.slots.forEach(s => {
       h += '<div class="mslot-h"><span>' + s.slot + '</span><span class="ln"></span>' +
         (readOnly || !editOn || variant !== 'schedule' ? '' : '<button class="adds" data-act="item:new" data-date="' + g.date + '" data-slot="' + s.slot + '">＋</button>') + '</div>';
@@ -1777,7 +1789,16 @@ function mobileDays(t, variantIn) {
         else if (variant === 'settle') {
           const b = moneyVal(it.budget), s2 = moneyVal(it.spend);
           sub = (b == null && s2 == null) ? '' : '<span class="sub">' + (b != null ? '예산 ' + fmtWon(b) : '') + (b != null && s2 != null ? ' · ' : '') + (s2 != null ? '집행 ' + fmtWon(s2) : '') + '</span>';
+          /* 💰 정산에서 적은 집행내역은 제목 아래 한 줄로 — 일정 탭 메모와 섞이지 않습니다 */
+          sub += settleMemoText(it);
           mv = isExp(it) ? '<span class="money na">–</span>' : diffSpan(diffOf(it));
+          const selOn = !readOnly && editOn;
+          h += '<div class="mrow' + (isExp(it) ? ' exp' : '') + (selOn ? ' msel' : '') + '"' + (readOnly ? '' : ' data-act="item:edit" data-id="' + it.id + '"') + '>' +
+            (selOn ? settleCkHtml(t, it) : '') +
+            (variant === 'settle' && !readOnly && editOn ? kindSelect(it, 'mini') : badge(it.kind)) +
+            '<div class="mt">' + (isExp(it) ? '<span class="exptag">💳 결제</span>' : '') + esc(it.title) + sub + '</div>' +
+            '<div class="mv' + (selOn ? ' sz' : '') + '">' + (selOn ? settleMemoBtn(it) : '') + '<span class="mvv">' + mv + '</span></div></div>';
+          return;
         } else mv = readOnly ? '' : '<span style="color:#c6d3e2;font-size:16px">›</span>';
         h += '<div class="mrow' + (isExp(it) ? ' exp' : '') + '"' + (readOnly ? '' : ' data-act="item:edit" data-id="' + it.id + '"') + '>' +
           (variant === 'settle' && !readOnly && editOn ? kindSelect(it, 'mini') : badge(it.kind)) +
@@ -1943,8 +1964,8 @@ function statDiffRow(bSegs, sSegs) {
     rows.map(x => '<span class="dchip ' + cls(x.d) + '"><b>' + esc(x.n) + '</b>' + statDiffText(x.d) + '</span>').join('') +
     '<span class="dchip total ' + cls(tot) + '"><b>합계</b>' + statDiffText(tot) + '</span></div>';
 }
-function statPanel(title, bSegs, sSegs) {
-  return '<section class="statcard"><div class="stathead"><h4>' + title + '</h4></div>' +
+function statPanel(title, bSegs, sSegs, anchor) {
+  return '<section class="statcard"' + (anchor ? ' id="' + anchor + '"' : '') + '><div class="stathead"><h4>' + title + '</h4></div>' +
     '<div class="statcmp">' + statCol(bSegs, 'budget', '예산') + statCol(sSegs, 'spend', '실행') + '</div>' +
     statDiffRow(bSegs, sSegs) + '</section>';
 }
@@ -1972,9 +1993,9 @@ function statDaySegs(t, key) {
   return segs;
 }
 function settleStats(t) {
-  return statCompareBar(t) + '<div class="statgrid">' +
-    statPanel('항목별 통계', statCatSegs(t, 'budget'), statCatSegs(t, 'spend')) +
-    statPanel('일자별 통계', statDaySegs(t, 'budget'), statDaySegs(t, 'spend')) + '</div>';
+  return '<div id="settleStatsTop"></div>' + statCompareBar(t) + '<div class="statgrid">' +
+    statPanel('항목별 통계', statCatSegs(t, 'budget'), statCatSegs(t, 'spend'), 'settleStatsCat') +
+    statPanel('일자별 통계', statDaySegs(t, 'budget'), statDaySegs(t, 'spend'), 'settleStatsDay') + '</div>';
 }
 
 /* ---------------- settle tab ---------------- */
@@ -1991,6 +2012,141 @@ function settleLockHtml() {
     '<button class="btn primary" type="submit">열기</button></form>' +
     '<p style="font-size:11.5px;color:#a8b4c4;margin-top:2px">이 탭만 잠깁니다 — 일정(메모 포함)·주차·준비물은 그대로 보입니다.</p></div></div>';
 }
+/* ---------------- 💰 정산 — 체크 선택 합계 · 상단 바로가기 · 집행내역 메모 ----------------
+   체크 상자(예산·집행 합계 고르기)와 📝 집행내역 메모는 잠금을 풀었을 때(🔓 editMode)에만 그립니다.
+   글자 없이 상자·아이콘만 두고, 고른 항목이 있으면 상단 고정 줄에 예산·집행·차액을 바로 적습니다. */
+function settleSelIds(t) {
+  if (!UI.settleSel || UI.settleSel.trip !== t.id) UI.settleSel = { trip: t.id, ids: {} };
+  const ids = UI.settleSel.ids;
+  /* 지워진 항목은 선택에서 빼냅니다 */
+  Object.keys(ids).forEach(id => { if (!findItem(t, id)) delete ids[id]; });
+  return ids;
+}
+function settleSelOn(t, id) { return !!settleSelIds(t)[id]; }
+function settleSelSums(t) {
+  const ids = settleSelIds(t);
+  let n = 0, b = 0, s = 0, hasB = false, hasS = false;
+  t.items.forEach(it => {
+    if (!ids[it.id]) return;
+    n++;
+    const bv = moneyVal(it.budget), sv = moneyVal(it.spend);
+    if (bv != null) { b += bv; hasB = true; }
+    if (sv != null) { s += sv; hasS = true; }
+  });
+  return { n: n, b: b, s: s, hasB: hasB, hasS: hasS, d: (hasB || hasS) ? s - b : null };
+}
+/* 체크 상자 — 글자 없이 네모 하나. 누를 때 항목 편집 창이 열리지 않게 label·input 이 클릭을 먹습니다. */
+function settleCkHtml(t, it) {
+  const on = settleSelOn(t, it.id);
+  return '<label class="sck"><input type="checkbox" data-settleck="' + it.id + '" aria-label="' + esc(it.title) + ' 선택"' + (on ? ' checked' : '') + '>' +
+    '<span class="box" aria-hidden="true">✓</span></label>';
+}
+/* 📝 집행내역 메모 버튼 — 아이콘만 */
+function settleMemoBtn(it, cls) {
+  return '<button type="button" class="smic' + (cls ? ' ' + cls : '') + '" data-act="settle:memo" data-id="' + it.id + '"' +
+    ' title="집행내역 메모" aria-label="' + esc(it.title) + ' 집행내역 메모"' + (it.settleMemo ? ' data-has="1"' : '') + '>📝</button>';
+}
+/* 적어 둔 집행내역은 제목 아래 한 줄로 깔끔하게 */
+function settleMemoText(it) {
+  const v = String((it && it.settleMemo) || '').trim();
+  return v ? '<span class="sub smemo">' + esc(v) + '</span>' : '';
+}
+/* 체크 상자·상단 선택 합계 줄을 화면에 맞춰 다시 칠합니다(다시 그리지 않아 스크롤·입력이 그대로) */
+function paintSettleSel() {
+  const t = currentTrip(); if (!t) return;
+  const ids = settleSelIds(t);
+  Array.prototype.forEach.call(document.querySelectorAll('[data-settleck]'), el => {
+    const on = !!ids[el.dataset.settleck];
+    if (el.checked !== on) el.checked = on;
+    const row = el.closest('tr, .mrow');
+    if (row) row.classList.toggle('selon', on);
+  });
+  const n = Object.keys(ids).length;
+  const all = document.getElementById('settleAllBtn');
+  if (all) {
+    const full = t.items.length > 0 && n === t.items.length;
+    all.classList.toggle('on', full);
+    all.setAttribute('aria-pressed', full ? 'true' : 'false');
+    all.setAttribute('aria-label', full ? '전체 해제' : '전체 선택');
+    all.title = full ? '전체 해제' : '전체 선택';
+  }
+  const box = document.getElementById('settleSelSum');
+  if (!box) return;
+  if (!n) { box.hidden = true; box.innerHTML = ''; return; }
+  const sel = settleSelSums(t);
+  box.hidden = false;
+  box.innerHTML = '<span class="lb">선택 ' + sel.n + '개</span>' +
+    '<span class="v">예산 <b>' + (sel.hasB ? fmtWon(sel.b) : '–') + '</b></span>' +
+    '<span class="v">집행 <b>' + (sel.hasS ? fmtWon(sel.s) : '–') + '</b></span>' +
+    '<span class="v d">차액 ' + (sel.d == null ? '–' : diffSpan(sel.d)) + '</span>';
+}
+/* 상단 고정 바로가기 줄이 탭 줄 바로 아래에 붙도록 탭 줄 높이를 CSS 변수로 넘깁니다 */
+function syncTabbarH() {
+  const tb = document.getElementById('tabbar');
+  if (!tb) return;
+  document.documentElement.style.setProperty('--tabbar-h', Math.round(tb.getBoundingClientRect().height) + 'px');
+}
+/* 상단 고정 바로가기 — 날짜별 패널·항목별 통계·일자별 통계로 바로 이동(가로 스크롤) */
+function settleJumpBar(t) {
+  const groups = groupsOf(t, true);
+  const on = editMode();
+  return '<div id="settleJumpWrap">' +
+    '<div id="settleJumpBar" role="group" aria-label="정산 항목 바로가기">' +
+      (on ? '<button type="button" class="sjall" id="settleAllBtn" data-act="settle:all" aria-label="전체 선택" aria-pressed="false" title="전체 선택">✓</button>' : '') +
+      groups.map(g => {
+        const cnt = g.slots.reduce((n, s) => n + s.items.length, 0);
+        return '<button type="button" class="sjchip" data-act="settle:jump" data-jump="' + g.date + '">' + dNum(g.date) +
+          (cnt ? ' <span class="sj-n">' + cnt + '</span>' : '') + '</button>';
+      }).join('') +
+      '<button type="button" class="sjchip sjstat" data-act="settle:jump" data-jump="stats">📊 항목별 통계</button>' +
+      '<button type="button" class="sjchip sjstat" data-act="settle:jump" data-jump="daystats">📅 일자별 통계</button>' +
+    '</div>' +
+    '<div id="settleSelSum" class="selsum" hidden></div>' +
+  '</div>';
+}
+function settleJump(key) {
+  const id = key === 'stats' ? 'settleStatsCat' : key === 'daystats' ? 'settleStatsDay' : ('settleDay-' + key);
+  const el = document.getElementById(id);
+  if (!el) return;
+  const tb = document.getElementById('tabbar');
+  const bar = document.getElementById('settleJumpWrap');
+  const off = (tb ? tb.getBoundingClientRect().height : 0) + (bar ? bar.getBoundingClientRect().height : 0) + 6;
+  const y = el.getBoundingClientRect().top + (window.scrollY || window.pageYOffset || 0) - off;
+  try { window.scrollTo({ top: Math.max(0, Math.round(y)), behavior: 'smooth' }); }
+  catch (e) { window.scrollTo(0, Math.max(0, Math.round(y))); }
+}
+/* 📝 집행내역 메모 — 정산 탭 항목에서만 쓰는 칸(settleMemo). 저장하면 GitHub 동기화까지 그대로 */
+function settleMemoModal(t, it) {
+  openLayer('<div class="mask" data-mask><div class="modal" role="dialog" aria-modal="true">' +
+    '<div class="mhead"><h3>📝 집행내역</h3><button class="iconbtn ghost" data-act="modal:close">✕</button></div>' +
+    '<div class="mbody">' +
+    '<div class="field"><label>' + esc(it.title) + '</label>' +
+    '<textarea class="txt smemo-ta" id="smText" rows="4" placeholder="예: 주차 3,000 · 입장료 12,000 (현금)">' + esc(it.settleMemo || '') + '</textarea>' +
+    '<p class="hint">💰 정산 탭에서만 보입니다 — 일정 탭 메모·가족 공유 화면에는 나오지 않습니다.</p></div>' +
+    '</div>' +
+    '<div class="mfoot"><button class="btn ghost" data-act="settle:memo-clear" data-id="' + it.id + '">지우기</button><div class="spacer"></div>' +
+    '<button class="btn ghost" data-act="modal:close">취소</button>' +
+    '<button class="btn primary" data-act="settle:memo-save" data-id="' + it.id + '">저장</button></div>' +
+    '</div></div>');
+  UI.memoItem = it;
+  setTimeout(() => {
+    const el = $('#smText');
+    if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { } }
+  }, 60);
+}
+function saveSettleMemo() {
+  const it = UI.memoItem; if (!it) return;
+  const el = $('#smText');
+  const v = el ? el.value.trim() : '';
+  const t = currentTrip();
+  it.settleMemo = v; it.updated = Date.now();
+  if (t) t.updated = Date.now();
+  UI.memoItem = null;
+  touch('settleMemo');
+  closeModal(); rerenderTrip();
+  toast(v ? '집행내역을 적었습니다' : '집행내역을 지웠습니다');
+}
+
 function settleTab(t) {
   /* 잠금 화면의 지문 칸은 renderTripView() 가 DOM 을 그린 직후 같은 차례에 바로 그립니다.
      (여기서 setTimeout 으로 미루면 탭 클릭 제스처(UserActivation)가 끊겨 지문 창이 뜨지 않습니다) */
@@ -2004,8 +2160,8 @@ function settleTab(t) {
     (editMode() ? '<button class="btn sm" data-act="ledger:open" title="가계부(Finance)의 여행 기간 결제에서 골라 넣기">💳 가계부 가져오기</button>' +
       '<button class="btn primary sm" data-act="exp:new">＋ 결제 추가</button>' : '') +
     '<button class="btn ghost sm" data-act="settle:lock">🔒 잠그기</button></div>';
-  return head + '<div class="tabbody">' + grid(t, 'settle') + settleStats(t) +
-    (editMode() ? '<p style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">· 행을 누르면 편집 창 — <b>결제건</b>은 날짜·구분·가맹점·금액을 고치거나 지우고, <b>일정 항목</b>은 <b>집행 비우기</b>로 일정은 두고 실행 금액만 지웁니다. 구분 칸의 <b>식사▾</b>로 표에서 바로 바꿔도 통계가 따라갑니다.<br>· 예산·집행 칸의 <b>=</b>는 <code>=12000+3500</code> 처럼 더해서 넣습니다. 표의 차액은 <b>집행 − 예산</b>(남으면 파랑·초과는 빨강), 통계 아래 <b>차액</b> 줄은 <b>예산 − 실행</b>을 남음(초록)/초과(빨강)로 적습니다. 여행 기간 결제는 매일 밤 가계부에서 결제건별 한 줄씩 자동으로 들어옵니다.</p>' : '') + '</div>';
+  return head + settleJumpBar(t) + '<div class="tabbody">' + grid(t, 'settle') + settleStats(t) +
+    (editMode() ? '<p style="font-size:11.5px;color:#a8b4c4;margin:8px 2px 0">· 잠금을 풀면(🔓) 항목마다 <b>체크 상자</b>와 <b>📝 집행내역</b>이 생깁니다 — 고른 항목만 상단 고정 줄에 예산·집행·차액을 적어 둡니다.<br>· 행을 누르면 편집 창 — <b>결제건</b>은 날짜·구분·가맹점·금액을 고치거나 지우고, <b>일정 항목</b>은 <b>집행 비우기</b>로 일정은 두고 실행 금액만 지웁니다. 구분 칸의 <b>식사▾</b>로 표에서 바로 바꿔도 통계가 따라갑니다.<br>· 예산·집행 칸의 <b>=</b>는 <code>=12000+3500</code> 처럼 더해서 넣습니다. 표의 차액은 <b>집행 − 예산</b>(남으면 파랑·초과는 빨강), 통계 아래 <b>차액</b> 줄은 <b>예산 − 실행</b>을 남음(초록)/초과(빨강)로 적습니다. 여행 기간 결제는 매일 밤 가계부에서 결제건별 한 줄씩 자동으로 들어옵니다.</p>' : '') + '</div>';
 }
 
 /* ---------------- gallery tab (구현: gallery.js) ---------------- */
@@ -2118,7 +2274,7 @@ function parkOptDelete(v) {
 }
 function itemModal(t, item, pre, fromSettle) {
   const isNew = !item;
-  const it = item || { date: (pre && pre.date) || t.start, slot: (pre && pre.slot) || '오전', kind: '일정', title: '', memo: '', moveTime: '', moveBy: '', park: '', parkFee: '', pack: [], budget: '', spend: '' };
+  const it = item || { date: (pre && pre.date) || t.start, slot: (pre && pre.slot) || '오전', kind: '일정', title: '', memo: '', moveTime: '', moveBy: '', park: '', parkFee: '', pack: [], budget: '', spend: '', settleMemo: '' };
   const dates = groupsOf(t).map(g => g.date);
   const kindOpts = ST.kinds.map(k => '<button type="button" class="sg' + (k === it.kind ? ' on' : '') + '" data-act="pick:kind" data-v="' + esc(k) + '">' + esc(k) + '</button>').join('');
   /* 이동방법 아이콘 5종 — 도보·차량·기차·버스·비행기. 하나도 고르지 않을 수 있습니다(기본값 = 고르지 않음) */
@@ -2153,6 +2309,9 @@ function itemModal(t, item, pre, fromSettle) {
     '<p class="hint">쉼표로 구분해 적으면 준비물 탭에서 하나씩 체크할 수 있습니다.</p></div>' +
     '<div class="two"><div class="field"><label>예산</label><div class="minput" style="justify-content:flex-start"><input class="txt" id="iBudget" value="' + esc(it.budget) + '" inputmode="decimal" placeholder="0" style="text-align:left;max-width:none"><button type="button" class="eq" data-act="money:eq2" data-f="iBudget">=</button></div></div>' +
     '<div class="field"><label>집행</label><div class="minput" style="justify-content:flex-start"><input class="txt" id="iSpend" value="' + esc(it.spend) + '" inputmode="decimal" placeholder="0" style="text-align:left;max-width:none"><button type="button" class="eq" data-act="money:eq2" data-f="iSpend">=</button></div></div></div>' +
+    /* 💰 정산 탭에서 행을 눌러 연 편집 창에만 — 집행내역 메모(settleMemo) */
+    (fromSettle ? '<div class="field"><label>📝 집행내역</label><textarea class="txt" id="iSettleMemo" rows="2" placeholder="예: 주차 3,000 · 입장룰 12,000">' + esc(it.settleMemo || '') + '</textarea>' +
+      '<p class="hint">💰 정산 탭에서만 보입니다 — 일정 탭 메모와 따로 저장되고 가족 공유 화면에도 나오지 않습니다.</p></div>' : '') +
     '</div>' +
     '<div class="mfoot">' + (isNew ? '<div class="spacer"></div>'
       : (fromSettle && moneyVal(it.spend) != null ? '<button class="btn ghost" data-act="item:clearspend" data-id="' + it.id + '" title="일정은 그대로 두고 실행 금액만 지웁니다">집행 비우기</button><div class="spacer"></div>'
@@ -2188,6 +2347,8 @@ function readItemModal() {
     moveBy: m.moveBy == null ? '' : String(m.moveBy), park: parkEl ? parkEl.value.trim() : (m.park || ''),
     parkFee: $('#iParkFee').value.trim(), pack: splitPack($('#iPack').value),
     budget: $('#iBudget').value.trim(), spend: $('#iSpend').value.trim(),
+    /* 집행내역 — 정산 탭 편집 창에서만 고치고, 다른 탭에서 고칠 때는 기존 값을 그대로 둡니다 */
+    settleMemo: $('#iSettleMemo') ? $('#iSettleMemo').value.trim() : ((m.item && m.item.settleMemo) || ''),
   };
 }
 function saveItemModal() {
@@ -2226,7 +2387,7 @@ function expDefaultDate(t) {
 }
 function expenseModal(t, item, pre) {
   const isNew = !item;
-  const it = item || { date: (pre && pre.date) || expDefaultDate(t), slot: (pre && pre.slot) || slotNow(), kind: '일정', title: '', memo: '', spend: '' };
+  const it = item || { date: (pre && pre.date) || expDefaultDate(t), slot: (pre && pre.slot) || slotNow(), kind: '일정', title: '', memo: '', spend: '', settleMemo: '' };
   const days = dateRange(t.start, t.end);
   const kindOpts = ['식사', '일정', '숙박', '이동'].map(k => '<button type="button" class="sg' + (k === it.kind ? ' on' : '') + '" data-act="pick:kind" data-v="' + k + '">' + k + '</button>').join('');
   openLayer('<div class="mask" data-mask><div class="modal" role="dialog" aria-modal="true">' +
@@ -2242,6 +2403,9 @@ function expenseModal(t, item, pre) {
     '<div class="field"><label>메모</label><input class="txt" id="iMemo" value="' + esc(it.memo) + '" placeholder="예: 결제 14:32 · 삼성카드" autocomplete="off"></div>' +
     '<div class="field"><label>집행 금액</label><div class="minput" style="justify-content:flex-start"><input class="txt" id="iSpend" value="' + esc(it.spend) + '" inputmode="decimal" placeholder="0" style="text-align:left;max-width:none" aria-label="집행 금액"><button type="button" class="eq" data-act="money:eq2" data-f="iSpend">=</button></div>' +
     '<p class="hint">원 단위로 적습니다. <b>=</b> 를 누르면 <code>=12000+3500</code> 처럼 더해서 넣을 수 있습니다.</p></div>' +
+    /* 💰 집행내역 메모(settleMemo) — 정산 탭에서만 보이는 칸 */
+    '<div class="field"><label>📝 집행내역</label><textarea class="txt" id="iSettleMemo" rows="2" placeholder="예: 커피 2잔 외 1 · 현금">' + esc(it.settleMemo || '') + '</textarea>' +
+    '<p class="hint">💰 정산 탭에서만 보입니다 — 일정 탭 메모와 따로 저장됩니다.</p></div>' +
     (it.sourceRowId ? '<p class="hint">가계부 결제에서 자동으로 들어온 줄입니다 (거래 ' + esc(it.sourceRowId) + ').</p>' : '') +
     '</div>' +
     '<div class="mfoot">' + (isNew ? '<div class="spacer"></div>'
@@ -2260,6 +2424,7 @@ function saveExpenseModal() {
   const v = {
     date: $('#iDate').value, slot: m.slot, kind: m.kind, title: title,
     memo: ($('#iMemo').value || '').trim(), spend: ($('#iSpend').value || '').trim(),
+    settleMemo: $('#iSettleMemo') ? ($('#iSettleMemo').value || '').trim() : ((m.item && m.item.settleMemo) || ''),
   };
   if (m.isNew) {
     const it = addItem(t, Object.assign({ spendOnly: true, budget: '' }, v));
@@ -2576,7 +2741,7 @@ function act(name, el, e) {
   const t = currentTrip();
   switch (name) {
     /* --- modal --- */
-    case 'modal:close': closeModal(); UI.itemModal = null; break;
+    case 'modal:close': closeModal(); UI.itemModal = null; UI.memoItem = null; break;
     case 'confirm:ok': { const fn = UI.confirmFn; UI.confirmFn = null; closeModal(); if (fn) fn(); break; }
     /* --- settings --- */
     case 'settings:open': settingsModal(); break;
@@ -2994,7 +3159,39 @@ function act(name, el, e) {
       break;
     }
     /* --- settle --- */
-    case 'settle:lock': { UI.settled = false; bioAutoOnce = false; try { sessionStorage.removeItem(SS_UNLOCK); } catch (e) { } renderTripView(); break; }
+    case 'settle:lock': {
+      UI.settled = false; bioAutoOnce = false;
+      UI.settleSel = { trip: '', ids: {} };   /* 잠그면 체크 선택도 함께 지웁니다 */
+      try { sessionStorage.removeItem(SS_UNLOCK); } catch (e) { }
+      renderTripView();
+      break;
+    }
+    /* 잠금을 풀었을 때만 — 체크 상자 전체 선택/해제 (아이콘 하나) */
+    case 'settle:all': {
+      if (tabLocked('settle')) { lockToast('settle'); break; }
+      if (!t) break;
+      const ids = settleSelIds(t);
+      const allOn = t.items.length > 0 && Object.keys(ids).length === t.items.length;
+      UI.settleSel.ids = {};
+      if (!allOn) t.items.forEach(it2 => { UI.settleSel.ids[it2.id] = true; });
+      paintSettleSel();
+      break;
+    }
+    /* 상단 고정 바로가기 — 날짜 패널·통계로 바로 이동 */
+    case 'settle:jump': { settleJump(el.dataset.jump); break; }
+    /* 📝 집행내역 메모 — 정산 탭에서만 */
+    case 'settle:memo': {
+      if (tabLocked('settle')) { lockToast('settle'); break; }
+      const it2 = findItem(t, el.dataset.id);
+      if (it2) settleMemoModal(t, it2);
+      break;
+    }
+    case 'settle:memo-save': { saveSettleMemo(); break; }
+    case 'settle:memo-clear': {
+      const ta = $('#smText'); if (ta) ta.value = '';
+      saveSettleMemo();
+      break;
+    }
     /* --- map: 주차 탭의 📍 지도는 링크(a)가 네이버 지도를 바로 엽니다 --- */
     /* --- gallery: gallery.js 가 자체 처리 --- */
     default: break;
@@ -3005,6 +3202,8 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;   /* 배경(마스크)을 잘못 눌러도 편집 창이 닫히지 않습니다 — ✕·취소·저장으로만 닫힘 */
   const name = el.dataset.act;
+  /* 💰 정산 체크 상자는 자기 일(체크)만 하고, 항목 편집 창은 열지 않습니다 */
+  if (e.target.closest('.sck, input[data-settleck]')) return;
   if (name === 'pack:del') e.stopPropagation();
   /* 항목 행·카드 어디를 눌러도 편집 창이 열리되, 안쪽의 주차장 이름·주차요금 입력과
      📍 지도 링크·준비물 체크칩·드래그 손잡이는 각자 하던 대로 동작하게 통과시킵니다 */
@@ -3028,6 +3227,15 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
+  /* 💰 정산 체크 상자 — 고른 항목만 상단 줄에 예산·집행·차액으로 합산합니다 */
+  if (el.dataset && el.dataset.settleck != null) {
+    const tr = currentTrip(), it = tr && findItem(tr, el.dataset.settleck);
+    if (!it) return;
+    const ids = settleSelIds(tr);
+    if (el.checked) ids[it.id] = true; else delete ids[it.id];
+    paintSettleSel();
+    return;
+  }
   /* 💳 가계부 가져오기 — 고르기·구분·조회 기간 */
   if (el.dataset && el.dataset.ledgerpick != null) {
     const r = (LEDGER.rows || []).find(x => x.id === el.dataset.ledgerpick);
