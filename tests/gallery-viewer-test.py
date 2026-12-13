@@ -17,6 +17,11 @@
  11. 💬 댓글 — 썸네지 💬 N 뱃지, 뷰어 💬 댓글 (N) → 슬라이드업 시트, 아빠/엄마/선우/은우 칩,
      이름 기억(localStorage), 등록 즉시 목록·카운트 갱신, 가족(?family=)·공유(?share=)에서도 작성
  12. 콘솔 오류 0건
+ 13. 📍 장소 버튼 줄·패널 접기 — 툴바 아래 `전체` + `📍 이름 (N)` 버튼이 한 줄(가로 스크롤)로 보이고,
+     상단 고정(sticky)이 아니라 스크롤하면 사진과 함께 위로 올라감. 장소 버튼을 누르면 그 장소 패널만
+     펼쳐지고 나머지는 접혀 그 사진만 보이며(사진 0장 표시), 같은 버튼을 다시 누르거나 `전체`를 누르면
+     모두 펼쳐짐. 패널 제목 줄(📍 장소명 · N장)을 누르면 ▾/▸ 로 그 패널만 접기/펼치기(✏️·🗑 는 접기 안 됨).
+     가족(?family=)·공유(?share=)에서도 같음. 장소 패널이 없으면 버튼 줄을 숨김
 
     python3 tests/gallery-viewer-test.py        # 모바일 390×844
 """
@@ -439,13 +444,47 @@ def vnav_layout(page):
 def panels(page):
     return page.evaluate("""() => Array.from(document.querySelectorAll('.galpanel')).map(s => ({
       place: s.dataset.place,
-      head: (s.querySelector('.ghead') || {}).innerText ? s.querySelector('.ghead').innerText.replace(/\\s+/g, ' ').trim() : '',
+      head: (s.querySelector('.ghead .gp') ? s.querySelector('.ghead .gp').textContent : '') + ' ' +
+            (s.querySelector('.ghead .gn') ? s.querySelector('.ghead .gn').textContent : ''),
       count: s.querySelectorAll('.ph').length,
       empty: s.classList.contains('isempty'),
       edit: !!s.querySelector('[data-act="gal:rename"]'),
       del: !!s.querySelector('[data-act="gal:rmplace"]'),
       badges: Array.from(s.querySelectorAll('.cbdg')).map(b => b.textContent.trim()),
     }))""")
+
+
+def placebar_state(page):
+    """📍 장소 버튼 줄과 패널 접기 상태 — 접힌 패널의 사진은 화면에서 보이지 않아야 합니다."""
+    return page.evaluate("""() => {
+      const bar = document.getElementById('galJumpBar'), tb = document.getElementById('tabbar');
+      const br = bar ? bar.getBoundingClientRect() : null, tr = tb ? tb.getBoundingClientRect() : null;
+      const panels = Array.from(document.querySelectorAll('#view .galpanel')).map(s => {
+        const body = s.querySelector('.gbody'), head = s.querySelector('.ghead');
+        const vis = body ? Array.from(body.querySelectorAll('.ph')).filter(ph => ph.getClientRects().length > 0).length : 0;
+        return {place: s.dataset.place, closed: s.classList.contains('isclosed'),
+                bodyHidden: body ? body.hidden : null,
+                caret: (head && head.querySelector('.gc')) ? head.querySelector('.gc').textContent : '',
+                aria: head ? head.getAttribute('aria-expanded') : '',
+                thumbs: s.querySelectorAll('.ph').length, visibleThumbs: vis,
+                blockedByPlaceButton: false};
+      });
+      return {
+        shown: !!bar, scrollY: Math.round(window.scrollY), vh: window.innerHeight,
+        tab: tr ? {top: Math.round(tr.top), bottom: Math.round(tr.bottom)} : null,
+        bar: br ? {top: Math.round(br.top), bottom: Math.round(br.bottom), h: Math.round(br.height),
+                   position: getComputedStyle(bar).position, zIndex: getComputedStyle(bar).zIndex,
+                   overflowX: getComputedStyle(bar).overflowX, whiteSpace: getComputedStyle(bar).whiteSpace,
+                   scrollW: bar.scrollWidth, clientW: bar.clientWidth} : null,
+        chips: bar ? Array.from(bar.querySelectorAll('.gjchip')).map(b => b.textContent.trim()) : [],
+        on: bar ? Array.from(bar.querySelectorAll('.gjchip.on')).map(b => b.textContent.trim()) : [],
+        acts: bar ? Array.from(bar.querySelectorAll('.gjchip')).map(b => b.dataset.act) : [],
+        panels: panels,
+        openPanels: panels.filter(p => !p.closed).map(p => p.place),
+        visibleThumbs: panels.reduce((n, p) => n + p.visibleThumbs, 0),
+        docH: document.documentElement.scrollHeight,
+      };
+    }""")
 
 
 def comment_state(page):
@@ -560,6 +599,46 @@ def run(pw, out):
     }""")
     out["장소 패널 초기"] = panels(page)
     page.screenshot(path=os.path.join(SHOTS, "gallery-01-grid.png"))
+
+    # ⑰ 📍 장소 버튼 줄 · 패널별 접기/펼치기 — 상단 고정 없이 고른 장소 사진만 쭉 보기
+    out["장소 버튼"] = placebar_state(page)
+    page.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
+    page.wait_for_timeout(350)
+    out["장소 선택"] = placebar_state(page)
+    page.screenshot(path=os.path.join(SHOTS, "gallery-place-solo.png"))
+    # 같은 장소 버튼을 다시 누르면 전체 펼침
+    page.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
+    page.wait_for_timeout(350)
+    out["장소 선택 해제"] = placebar_state(page)
+    # 다른 장소를 고른 뒤 「전체」 버튼
+    page.click('#galJumpBar .gjchip[data-place="위치 미분류"]')
+    page.wait_for_timeout(300)
+    page.click('#galJumpBar .gjall')
+    page.wait_for_timeout(300)
+    out["전체 버튼"] = placebar_state(page)
+    # 제목 줄(📍 장소명 · N장)을 누르면 그 패널만 접기
+    page.click('.galpanel[data-place="하이원 리조트"] .ghead .gp')
+    page.wait_for_timeout(300)
+    out["패널 접기"] = placebar_state(page)
+    page.screenshot(path=os.path.join(SHOTS, "gallery-place-collapsed.png"))
+    # ✏️ 관리자 버튼은 접기/펼치기를 같이 누르지 않아야 함
+    page.click('.galpanel[data-place="제천휴게소"] [data-act="gal:rename"]')
+    page.wait_for_selector('#layer .psheet', timeout=3000)
+    out["관리 버튼과 접기"] = {"sheet": page.evaluate("() => !!document.querySelector('#layer .psheet')"),
+                            "state": placebar_state(page)}
+    page.click('#layer .psheet [data-act="gal:rclose"]')
+    page.wait_for_timeout(250)
+    # 다시 눌러 펼치기
+    page.click('.galpanel[data-place="하이원 리조트"] .ghead .gp')
+    page.wait_for_timeout(300)
+    out["패널 다시 펼치기"] = placebar_state(page)
+    # 스크롤하면 장소 버튼 줄은 사진과 함께 위로 (상단 고정 아님 — 사진을 가리지 않음)
+    page.evaluate("() => window.scrollTo(0, document.documentElement.scrollHeight)")
+    page.wait_for_timeout(450)
+    out["스크롤 뒤 버튼 줄"] = placebar_state(page)
+    page.screenshot(path=os.path.join(SHOTS, "gallery-place-nosticky.png"))
+    page.evaluate("() => window.scrollTo(0, 0)")
+    page.wait_for_timeout(300)
 
     # ① 버튼 → 어떤 input 이 열리는지
     page.evaluate("""() => { window.__picked = []; window.__oc = HTMLInputElement.prototype.click;
@@ -839,6 +918,18 @@ def run(pw, out):
               panelDel: document.querySelectorAll('[data-act="gal:rmplace"]').length};
     }""")
     out["가족 장소 패널"] = panels(page2)
+    out["가족 장소 버튼"] = placebar_state(page2)
+    page2.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
+    page2.wait_for_timeout(350)
+    out["가족 장소 선택"] = placebar_state(page2)
+    page2.screenshot(path=os.path.join(SHOTS, "gallery-family-place-solo.png"))
+    page2.click('#galJumpBar .gjall')
+    page2.wait_for_timeout(300)
+    page2.click('.galpanel[data-place="하이원 리조트"] .ghead .gp')
+    page2.wait_for_timeout(300)
+    out["가족 패널 접기"] = placebar_state(page2)
+    page2.click('.galpanel[data-place="하이원 리조트"] .ghead .gp')
+    page2.wait_for_timeout(300)
     page2.screenshot(path=os.path.join(SHOTS, "gallery-family-panels.png"))
     page2.click(".grid3 .ph")
     page2.wait_for_selector("#layer .viewer", timeout=4000)
@@ -893,6 +984,12 @@ def run(pw, out):
     page3.click('[data-act="tab:set"][data-tab="gallery"]')
     page3.wait_for_selector(".grid3 .ph", timeout=8000)
     page3.wait_for_timeout(300)
+    out["공유 장소 버튼"] = placebar_state(page3)
+    page3.click('#galJumpBar .gjchip[data-place="제천휴게소"]')
+    page3.wait_for_timeout(350)
+    out["공유 장소 선택"] = placebar_state(page3)
+    page3.click('#galJumpBar .gjall')
+    page3.wait_for_timeout(300)
     page3.click(".grid3 .ph")
     page3.wait_for_selector("#layer .viewer", timeout=4000)
     page3.wait_for_timeout(400)
@@ -933,14 +1030,16 @@ def run(pw, out):
     page4.click('[data-act="tab:set"][data-tab="gallery"]')
     page4.wait_for_timeout(900)
     out["사진 0장"] = {"empty": page4.evaluate("() => !!document.querySelector('.empty')"),
-                    "addPlace": page4.evaluate("() => !!document.querySelector('[data-act=\"gal:addplace\"]')")}
+                    "addPlace": page4.evaluate("() => !!document.querySelector('[data-act=\"gal:addplace\"]')"),
+                    "jumpBar": page4.evaluate("() => !!document.getElementById('galJumpBar')")}
     page4.click('[data-act="gal:addplace"]')
     page4.wait_for_selector('#layer .psheet', timeout=4000)
     page4.fill('#layer .psheet .cplace', '빈 장소 패널')
     page4.click('#layer .psheet [data-act="gal:addsave"]')
     page4.wait_for_timeout(800)
     out["사진 0장 빈 패널"] = {"panels": panels(page4),
-                          "custom": list(META["customPlaces"])}
+                          "custom": list(META["customPlaces"]),
+                          "jump": placebar_state(page4)}
     page4.screenshot(path=os.path.join(SHOTS, "gallery-empty-with-panel.png"))
     out["사진 0장 콘솔 오류"] = list(errors4)
     ctx4.close()
@@ -1082,6 +1181,78 @@ def place_checks(out):
     }
 
 
+def panel_checks(out):
+    """📍 장소 버튼 줄·패널 접기 — 상단 고정 아님 · 고른 장소만 펼침 · 제목 줄 접기 · 가족·공유도 같음."""
+    first = out["장소 버튼"]
+    solo = out["장소 선택"]
+    unsolo = out["장소 선택 해제"]
+    allbtn = out["전체 버튼"]
+    folded = out["패널 접기"]
+    admin = out["관리 버튼과 접기"]
+    refold = out["패널 다시 펼치기"]
+    scrolled = out["스크롤 뒤 버튼 줄"]
+    fam = out["가족 장소 버튼"]
+    fam_solo = out["가족 장소 선택"]
+    fam_fold = out["가족 패널 접기"]
+    shr = out["공유 장소 버튼"]
+    shr_solo = out["공유 장소 선택"]
+    empty = out["사진 0장"]
+    empty_panel = out["사진 0장 빈 패널"]
+
+    def chip(name):
+        return "📍 " + name
+
+    def open_of(state, place):
+        return next((p for p in state["panels"] if p["place"] == place), None)
+
+    def only_open(state, place):
+        return state["openPanels"] == [place] and state["visibleThumbs"] == 1
+
+    return {
+        "📍 장소 버튼 줄 — 전체 + 장소마다 📍 이름 (N)": first["shown"]
+            and first["chips"] == ["전체", chip("하이원 리조트") + " (1)", chip("제천휴게소") + " (1)",
+                                  chip("정선 아리랑시장") + " (0)", chip("위치 미분류") + " (1)"]
+            and all(a == "gal:solo" for a in first["acts"]),
+        "장소 버튼 줄 — 상단 고정 아님(static) · 툴바 아래 · 한 줄 가로 스크롤": first["bar"]["position"] == "static"
+            and first["bar"]["top"] >= first["tab"]["bottom"] and first["bar"]["overflowX"] == "auto"
+            and first["bar"]["whiteSpace"] == "nowrap" and first["bar"]["h"] <= 56
+            and first["bar"]["scrollW"] > first["bar"]["clientW"],
+        "처음엔 모든 장소 패널이 펼쳐져 있음(▾) · 전체 버튼 on": first["openPanels"]
+            == ["하이원 리조트", "제천휴게소", "정선 아리랑시장", "위치 미분류"]
+            and first["visibleThumbs"] == 3 and all(p["caret"] == "▾" and p["aria"] == "true" for p in first["panels"])
+            and first["on"] == ["전체"],
+        "장소 버튼 → 그 장소만 펼치고 나머지는 접힘(사진도 숨김)": only_open(solo, "제천휴게소")
+            and solo["on"] == [chip("제천휴게소") + " (1)"]
+            and all(p["bodyHidden"] and p["caret"] == "▸" and p["aria"] == "false"
+                    for p in solo["panels"] if p["place"] != "제천휴게소"),
+        "같은 장소 버튼 다시 누르면 전체 펼침": unsolo["openPanels"]
+            == ["하이원 리조트", "제천휴게소", "정선 아리랑시장", "위치 미분류"] and unsolo["visibleThumbs"] == 3
+            and unsolo["on"] == ["전체"],
+        "「전체」 버튼 → 모두 펼침": allbtn["visibleThumbs"] == 3 and len(allbtn["openPanels"]) == 4
+            and allbtn["on"] == ["전체"],
+        "제목 줄 클릭 → 그 패널만 접힘(▸) · 다른 패널 그대로": open_of(folded, "하이원 리조트")["closed"]
+            and open_of(folded, "하이원 리조트")["bodyHidden"]
+            and open_of(folded, "하이원 리조트")["caret"] == "▸"
+            and open_of(folded, "제천휴게소")["caret"] == "▾" and not open_of(folded, "제천휴게소")["closed"]
+            and folded["visibleThumbs"] == 2 and folded["docH"] < first["docH"] and folded["on"] == [],
+        "✏️ 이름 수정 버튼은 접기/펼치기를 같이 누르지 않음": admin["sheet"]
+            and open_of(admin["state"], "제천휴게소")["caret"] == "▾"
+            and open_of(admin["state"], "제천휴게소")["aria"] == "true"
+            and open_of(admin["state"], "하이원 리조트")["closed"],
+        "접힌 패널 제목 줄을 다시 누르면 펼쳐짐": len(refold["openPanels"]) == 4 and refold["visibleThumbs"] == 3,
+        "아래로 스크롤하면 장소 버튼 줄은 화면 밖으로(사진 가리지 않음)": scrolled["scrollY"] > 0
+            and scrolled["bar"]["position"] == "static" and scrolled["bar"]["bottom"] <= scrolled["tab"]["top"] + 1,
+        "가족 공유(?family=) — 같은 장소 버튼·같은 접기": fam["shown"] and len(fam["chips"]) == 5
+            and len(fam["openPanels"]) == 4 and only_open(fam_solo, "제천휴게소")
+            and fam_fold["panels"] and open_of(fam_fold, "하이원 리조트")["closed"],
+        "공유(?share=) — 같은 장소 버튼·같은 접기": shr["shown"] and len(shr["chips"]) == 5
+            and only_open(shr_solo, "제천휴게소"),
+        "장소 패널 없으면 버튼 줄 숨김 · 빈 패널 만들면 다시 보임": empty["jumpBar"] is False
+            and empty_panel["jump"]["shown"] and empty_panel["jump"]["chips"] == ["전체", "📍 빈 장소 패널 (0)"]
+            and empty_panel["jump"]["openPanels"] == ["빈 장소 패널"],
+    }
+
+
 def main():
     proc = serve()
     out = {}
@@ -1139,6 +1310,7 @@ def main():
     checks.update(share_checks(out))
     checks.update(comment_checks(out))
     checks.update(place_checks(out))
+    checks.update(panel_checks(out))
     print("\n--- checks ---")
     for k, v in checks.items():
         print(("PASS  " if v else "FAIL  ") + k)

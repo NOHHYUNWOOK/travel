@@ -5,7 +5,7 @@
    ========================================================================= */
 (function () {
   const T = () => window.__travel;
-  const G = { cache: {}, loading: {}, urls: {}, status: '', viewer: null, pending: 0, sharing: false, places: {} };
+  const G = { cache: {}, loading: {}, urls: {}, status: '', viewer: null, pending: 0, sharing: false, places: {}, ui: {} };
 
   function cfg() { return T().GAL; }
   /* 🔗 가족 공유 링크로 열었을 때 — 토큰 없이 shareId 로만 오갑니다 */
@@ -421,20 +421,113 @@
   }
   function panelsHtml(photos) {
     const t = trip();
+    const st = uiState(t);
     return panelGroups(photos, t ? G.places[t.id] : []).map(g => {
       /* 장소 이름 수정·패널 추가/삭제는 관리자(본인 앱)만 — 가족·공유 화면에는 그리지 않습니다 */
       const acts = (!guest() && g.place !== NO_PLACE)
         ? '<button class="gedit" data-act="gal:rename" data-place="' + esc2(g.place) + '" aria-label="장소 이름 수정">✏️ 이름 수정</button>' +
           '<button class="gdel" data-act="gal:rmplace" data-place="' + esc2(g.place) + '" aria-label="장소 패널 삭제">🗑</button>'
         : '';
-      return '<section class="galpanel' + (g.empty ? ' isempty' : '') + '" data-place="' + esc2(g.place) + '">' +
-        '<div class="ghead"><span class="gp">📍 ' + esc2(g.place) + '</span>' +
+      const open = panelOpen(st, g.place);
+      /* 제목 줄(📍 장소명 · N장)을 누르면 그 패널만 접히고 펼쳐집니다 — ▾ 펼침 / ▸ 접힘 */
+      return '<section class="galpanel' + (g.empty ? ' isempty' : '') + (open ? '' : ' isclosed') + '" data-place="' + esc2(g.place) + '">' +
+        '<div class="ghead" data-act="gal:toggle" data-place="' + esc2(g.place) + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">' +
+        '<span class="gc" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
+        '<span class="gp">📍 ' + esc2(g.place) + '</span>' +
         '<span class="gn">' + g.items.length + '장</span>' + acts + '</div>' +
+        '<div class="gbody"' + (open ? '' : ' hidden') + '>' +
         (g.items.length
           ? '<div class="grid3">' + g.items.map(thumbHtml).join('') + '</div>'
           : '<div class="gempty">' + (guest() ? '아직 사진이 없습니다.' : '아직 사진이 없습니다 — 뷰어에서 📍 장소를 골라 이 패널로 옮길 수 있습니다.') + '</div>') +
-        '</section>';
+        '</div></section>';
     }).join('');
+  }
+
+  /* ---------------- 📍 장소 버튼 줄 · 패널 접기/펼치기 ----------------
+     사진을 가리는 상단 고정 바는 두지 않습니다(스크롤하면 사진과 함께 위로 올라감).
+     대신 툴바 바로 아래 장소 버튼으로 한 장소만 펼쳐 그 사진들만 쭉 볼 수 있고,
+     각 패널의 제목 줄을 누르면 그 패널만 접히고 펼쳐집니다 — 선택 상태는 여행별로 기억합니다. */
+  function uiState(t) {
+    const id = t ? t.id : '_';
+    if (!G.ui) G.ui = {};
+    if (!G.ui[id]) G.ui[id] = { closed: {}, solo: '' };
+    return G.ui[id];
+  }
+  function panelOpen(st, place) {
+    if (st.solo) return st.solo === place;
+    return !st.closed[place];
+  }
+  function jumpGroups(photos) {
+    const t = trip();
+    return panelGroups(photos, t ? G.places[t.id] : []);
+  }
+  function jumpBarHtml(photos) {
+    const groups = jumpGroups(photos);
+    if (!groups.length) return '';
+    const st = uiState(trip());
+    const anyClosed = groups.some(g => !panelOpen(st, g.place));
+    return '<div id="galJumpBar" role="group" aria-label="장소별로 보기">' +
+      '<button type="button" class="gjchip gjall' + (!st.solo && !anyClosed ? ' on' : '') + '" data-act="gal:solo" data-place="" ' +
+      'aria-pressed="' + (!st.solo && !anyClosed ? 'true' : 'false') + '">전체</button>' +
+      groups.map(g => '<button type="button" class="gjchip' + (st.solo === g.place ? ' on' : '') + '" data-act="gal:solo" data-place="' + esc2(g.place) + '" ' +
+        'aria-pressed="' + (st.solo === g.place ? 'true' : 'false') + '">📍 ' + esc2(g.place) + ' <span class="gj-n">(' + g.items.length + ')</span></button>').join('') +
+      '</div>';
+  }
+  /* 화면에 있는 패널·장소 버튼만 상태에 맞춰 다시 칠합니다(사진은 다시 그리지 않음) */
+  function paintPanels() {
+    const t = trip(); if (!t) return;
+    const st = uiState(t);
+    const sections = document.querySelectorAll('#view .galpanel');
+    Array.prototype.forEach.call(sections, s => {
+      const open = panelOpen(st, s.dataset.place);
+      s.classList.toggle('isclosed', !open);
+      const head = s.querySelector('.ghead');
+      if (head) {
+        head.setAttribute('aria-expanded', open ? 'true' : 'false');
+        const c = head.querySelector('.gc'); if (c) c.textContent = open ? '▾' : '▸';
+      }
+      const body = s.querySelector('.gbody'); if (body) body.hidden = !open;
+    });
+    const anyClosed = Array.prototype.some.call(sections, s => s.classList.contains('isclosed'));
+    Array.prototype.forEach.call(document.querySelectorAll('#galJumpBar .gjchip'), b => {
+      const p = b.dataset.place || '';
+      const on = p ? (st.solo === p) : (!st.solo && !anyClosed);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  /* 제목 줄 — 그 패널만 접기/펼치기 */
+  function togglePanel(place) {
+    const t = trip(); if (!t) return;
+    const st = uiState(t);
+    const all = jumpGroups(G.cache[t.id] || []).map(g => g.place);
+    if (st.solo) {
+      /* 한 장소만 보던 중 — 다른 곳을 누르면 그곳만 펼치고, 보던 곳을 다시 누르면 접습니다 */
+      const was = st.solo; st.solo = '';
+      all.forEach(p => { st.closed[p] = true; });
+      if (place !== was) st.closed[place] = false;
+    } else {
+      st.closed[place] = !st.closed[place];
+    }
+    paintPanels();
+  }
+  /* 장소 버튼 — 그 장소만 펼치고 나머지는 접기 / 같은 버튼 다시 누르거나 「전체」면 모두 펼치기 */
+  function soloPlace(place) {
+    const t = trip(); if (!t) return;
+    const st = uiState(t);
+    if (!place || st.solo === place) { st.solo = ''; st.closed = {}; }
+    else st.solo = place;
+    paintPanels();
+    /* 누른 장소 버튼이 줄 안에서 보이게 */
+    const bar = document.getElementById('galJumpBar');
+    const chip = bar ? Array.prototype.find.call(bar.querySelectorAll('.gjchip'), b => (b.dataset.place || '') === place) : null;
+    if (bar && chip) {
+      const br = bar.getBoundingClientRect(), cr = chip.getBoundingClientRect();
+      if (cr.left < br.left || cr.right > br.right) {
+        const left = Math.max(0, Math.round(bar.scrollLeft + (cr.left - br.left) - (br.width - cr.width) / 2));
+        try { bar.scrollTo({ left: left, behavior: 'smooth' }); } catch (e) { bar.scrollLeft = left; }
+      }
+    }
   }
 
   /* ---------------- 탭 HTML ---------------- */
@@ -449,13 +542,15 @@
           ? '<div class="notice blue"><div>🔗 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
         : '')
       : '<div class="notice"><div><b>R2 미설정</b> — 지금 올리는 사진은 <b>이 기기에만</b> 저장됩니다. ⚙ 설정에서 Worker 주소·토큰을 넣으면 폰·PC에서 함께 봅니다.</div></div>';
-    const grid = (photos.length || (G.places[t.id] || []).length) ? panelsHtml(photos) : '<div class="empty" style="margin:12px"><span class="big">📷</span><p>' + (G.loading[t.id] ? '사진을 불러오는 중…' : (sh ? '아직 사진이 없습니다.<br>가족이 찍은 사진·영상을 여기서 바로 올려 보세요.' : '아직 사진이 없습니다.<br>여행 중 찍은 사진·영상을 올려 보세요.')) + '</p>' +
+    const hasPanels = !!(photos.length || (G.places[t.id] || []).length);
+    const grid = hasPanels ? panelsHtml(photos) : '<div class="empty" style="margin:12px"><span class="big">📷</span><p>' + (G.loading[t.id] ? '사진을 불러오는 중…' : (sh ? '아직 사진이 없습니다.<br>가족이 찍은 사진·영상을 여기서 바로 올려 보세요.' : '아직 사진이 없습니다.<br>여행 중 찍은 사진·영상을 올려 보세요.')) + '</p>' +
       '<button class="btn primary" data-act="gal:pick">＋ 사진 추가</button></div>';
     return '<div class="toolbar"><div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' + esc2(G.status || ('사진 ' + photos.length + '장')) + '</span></div>' +
       (sh ? '' : '<button class="btn ghost sm" data-act="settings:open">⚙️ R2 설정</button>') +
       (sh ? '' : '<button class="btn ghost sm" data-act="gal:addplace" title="장소 패널 추가" aria-label="장소 패널 추가">＋ 장소</button>') +
       '<button class="btn primary sm" data-act="gal:pick">＋ 사진 추가</button>' +
       '<button class="btn ghost sm galvid" data-act="gal:pickvid" aria-label="동영상 추가" title="동영상 추가">🎬</button></div>' +
+      (hasPanels ? jumpBarHtml(photos) : '') +
       '<div class="tabbody"><div class="card gal">' + notice + grid + '</div>' +
       /* 사진은 accept=image/* 로 두어 누르자마자 폰 갤러리(포토피커) 다중 선택이 바로 열립니다. 동영상은 🎬 보조 버튼으로 */
       '<input type="file" id="galFile" accept="image/*" multiple hidden>' +
@@ -994,7 +1089,7 @@
   /* ---------------- events ---------------- */
   const GAL_ACTS = ['gal:pick', 'gal:pickvid', 'gal:view', 'gal:del', 'gal:close', 'gal:prev', 'gal:next', 'gal:share',
     'gal:comments', 'gal:cclose', 'gal:cwho', 'gal:csend', 'gal:cdel', 'gal:place', 'gal:psave', 'gal:pset', 'gal:pclear',
-    'gal:rename', 'gal:rclose', 'gal:rsave', 'gal:rmplace', 'gal:addplace', 'gal:addsave', 'gal:addset'];
+    'gal:rename', 'gal:rclose', 'gal:rsave', 'gal:rmplace', 'gal:addplace', 'gal:addsave', 'gal:addset', 'gal:solo', 'gal:toggle'];
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
@@ -1043,6 +1138,17 @@
       addPlace(inp ? inp.value : '');
     }
     else if (a === 'gal:addset') { addPlace(el.dataset.place || ''); }
+    else if (a === 'gal:solo') { soloPlace(el.dataset.place || ''); }
+    else if (a === 'gal:toggle') { togglePanel(el.dataset.place || ''); }
+  }, true);
+
+  /* 제목 줄은 버튼처럼 키보드로도 접고 펼칩니다 (Enter·Space) */
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const el = e.target && e.target.closest ? e.target.closest('[data-act="gal:toggle"]') : null;
+    if (!el) return;
+    e.preventDefault(); e.stopPropagation();
+    togglePanel(el.dataset.place || '');
   }, true);
 
   document.addEventListener('change', e => {
@@ -1057,6 +1163,7 @@
     addFiles: addFiles,
     isOn: on,
     exif: parseExif,
+    paintPanels: paintPanels,
     groups: function () {
       const t = trip();
       return t ? panelGroups(G.cache[t.id] || [], G.places[t.id] || []).map(g => ({
