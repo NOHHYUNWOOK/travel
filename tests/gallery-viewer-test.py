@@ -439,7 +439,7 @@ def vnav_layout(page):
 def panels(page):
     return page.evaluate("""() => Array.from(document.querySelectorAll('.galpanel')).map(s => ({
       place: s.dataset.place,
-      head: (s.querySelector('.ghead') || {}).innerText ? s.querySelector('.ghead').innerText.replace(/\s+/g, ' ').trim() : '',
+      head: (s.querySelector('.ghead') || {}).innerText ? s.querySelector('.ghead').innerText.replace(/\\s+/g, ' ').trim() : '',
       count: s.querySelectorAll('.ph').length,
       empty: s.classList.contains('isempty'),
       edit: !!s.querySelector('[data-act="gal:rename"]'),
@@ -454,9 +454,9 @@ def comment_state(page):
       const btn = document.querySelector('#layer .vnav .vcmt');
       return {
         open: !!s, count: s ? s.querySelectorAll('.citem').length : 0,
-        head: s && s.querySelector('.cshead') ? s.querySelector('.cshead').innerText.replace(/\s+/g, ' ').trim() : '',
+        head: s && s.querySelector('.cshead') ? s.querySelector('.cshead').innerText.replace(/\\s+/g, ' ').trim() : '',
         chips: s ? Array.from(s.querySelectorAll('[data-act="gal:cwho"]')).map(b => b.textContent.trim()) : [],
-        items: s ? Array.from(s.querySelectorAll('.citem')).map(c => c.innerText.replace(/\s+/g, ' ').trim()) : [],
+        items: s ? Array.from(s.querySelectorAll('.citem')).map(c => c.innerText.replace(/\\s+/g, ' ').trim()) : [],
         author: s && s.querySelector('.csauthor') ? s.querySelector('.csauthor').value : '',
         cbtn: btn ? btn.textContent.trim() : '',
         prev: (document.querySelector('#layer .viewer .cprev') || {}).innerText || '',
@@ -756,7 +756,7 @@ def run(pw, out):
     out["장소 시트"] = page.evaluate("""() => { const s = document.querySelector('#layer .viewer .csheet');
       return { open: !!s, chips: s ? Array.from(s.querySelectorAll('[data-act="gal:pset"]')).map(b => b.dataset.place) : [],
                input: s && s.querySelector('.cplace') ? s.querySelector('.cplace').value : '',
-               head: s ? s.querySelector('.cshead').innerText.replace(/\s+/g, ' ').trim() : '' }; }""")
+               head: s ? s.querySelector('.cshead').innerText.replace(/\\s+/g, ' ').trim() : '' }; }""")
     page.screenshot(path=os.path.join(SHOTS, "gallery-place-picker.png"))
     page.click('#layer .csheet [data-act="gal:pset"][data-place="평창 휴게소"]')
     page.wait_for_timeout(800)
