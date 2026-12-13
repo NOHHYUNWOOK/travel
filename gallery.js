@@ -1006,22 +1006,32 @@
     } catch (e) { toast('삭제하지 못했습니다: ' + e.message, { ms: 3600 }); }
   }
 
-  /* 📍 장소 지정 시트 — 일정 장소 칩 + 직접 입력 (관리자만) */
+  /* 갤러리 장소 패널에 실제로 있는 장소 이름 — 화면의 패널과 같은 순서, 「위치 미분류」는 뺍니다.
+     일정·정산 항목 제목은 넣지 않습니다(사진을 옮겨 갈 곳은 지금 갤러리의 패널뿐). */
+  function panelPlaceNames(t) {
+    if (!t) return [];
+    const seen = {}, out = [];
+    panelGroups(G.cache[t.id] || [], G.places[t.id] || []).forEach(g => {
+      const n = String(g.place || '').trim();
+      if (!n || n === NO_PLACE || seen[n]) return;
+      seen[n] = 1; out.push(n);
+    });
+    return out;
+  }
+
+  /* 📍 장소 지정 시트 — 갤러리 장소 패널에 등록된 장소 칩 + 직접 입력 (관리자만) */
   function openPlace() {
     const v = G.viewer, p = curPhoto();
     if (!v || !p) return;
     if (!editOn()) { lockedToast(); return; }
     const t = v.trip, s = sheetEl(); if (!s) return;
-    const places = [];
-    (t.items || []).forEach(i => { const n = String(i.title || '').trim(); if (n && places.indexOf(n) < 0) places.push(n); });
-    (G.cache[t.id] || []).forEach(x => { const n = String(x.place || '').trim(); if (n && places.indexOf(n) < 0) places.push(n); });
-    (G.places[t.id] || []).forEach(n => { if (places.indexOf(n) < 0) places.push(n); });
+    const places = panelPlaceNames(t);
     s.className = 'csheet place open';
     s.innerHTML = '<div class="cshead"><b>📍 장소 지정</b><span class="sp"></span><button data-act="gal:cclose" aria-label="닫기">✕</button></div>' +
       '<div class="csbody">' +
-      (places.length ? '<div class="cchips wrap">' + places.slice(0, 24).map(n =>
+      (places.length ? '<div class="cchips wrap">' + places.map(n =>
         '<button class="cchip' + (n === p.place ? ' on' : '') + '" data-act="gal:pset" data-place="' + esc2(n) + '">' + esc2(n) + '</button>').join('') + '</div>'
-        : '<div class="pnote">일정에 장소를 넣어 두면 여기에 바로 고를 수 있습니다.</div>') +
+        : '<div class="pnote">갤러리에 만든 장소 패널이 여기에 나옵니다 — 아래에 새 장소 이름을 직접 입력해도 됩니다.</div>') +
       '<div class="csrow"><input class="cplace" maxlength="60" placeholder="장소 이름 직접 입력" value="' + esc2(p.place || '') + '">' +
       '<button class="btn primary" data-act="gal:psave">저장</button></div>' +
       (p.place ? '<div class="csrow end"><button class="btn ghost sm" data-act="gal:pclear">위치 미분류로</button></div>' : '') +

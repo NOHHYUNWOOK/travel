@@ -24,6 +24,9 @@
      같은 버튼을 한 번 더 누르면 모든 패널이 접힘. `전체`는 누를 때마다 전체 펼침 ↔ 전체 접힘.
      패널 제목 줄(📍 장소명 · N장)을 누르면 ▾/▸ 로 그 패널만 접기/펼치기(✏️·🗑 는 접기 안 됨).
      가족(?family=)·공유(?share=)에서도 같음. 장소 패널이 없으면 버튼 줄을 숨김
+ 14. 📍 장소 지정 시트의 선택 칩은 **지금 갤러리 장소 패널에 등록된 장소만** — 사진이 있는 패널 +
+     `＋ 장소`로 만든 빈 패널(중복 없음, `위치 미분류` 제외). 일정·정산 항목 제목(예: 「아침 식사」·「숙박 체크인」)은
+     패널에 없는 한 칩으로 나오지 않고, 아래 `장소 이름 직접 입력` + `저장` 은 그대로 있음
 
     python3 tests/gallery-viewer-test.py        # 모바일 390×844
 """
@@ -55,6 +58,11 @@ TRIP = {"id": "t1", "title": "[테스트] 갤러리 슬라이드", "start": "202
             {"id": "it1", "date": "2026-12-13", "slot": "오전", "kind": "일정", "title": "하이원 리조트",
              "memo": "", "moveBy": "", "moveTime": "", "park": "", "parkFee": "", "pack": [], "budget": "", "spend": ""},
             {"id": "it2", "date": "2026-12-13", "slot": "오후", "kind": "이동", "title": "제천휴게소",
+             "memo": "", "moveBy": "", "moveTime": "", "park": "", "parkFee": "", "pack": [], "budget": "", "spend": ""},
+            # 일정·정산 항목 제목인데 갤러리 장소 패널에는 없는 이름 — 장소 지정 칩에 나오면 안 됩니다
+            {"id": "it3", "date": "2026-12-14", "slot": "오전", "kind": "일정", "title": "아침 식사",
+             "memo": "", "moveBy": "", "moveTime": "", "park": "", "parkFee": "", "pack": [], "budget": "", "spend": ""},
+            {"id": "it4", "date": "2026-12-14", "slot": "오후", "kind": "숙박", "title": "숙박 체크인",
              "memo": "", "moveBy": "", "moveTime": "", "park": "", "parkFee": "", "pack": [], "budget": "", "spend": ""},
         ]}
 
@@ -1007,6 +1015,12 @@ def run(pw, out):
     page.wait_for_timeout(300)
     out["장소 시트"] = page.evaluate("""() => { const s = document.querySelector('#layer .viewer .csheet');
       return { open: !!s, chips: s ? Array.from(s.querySelectorAll('[data-act="gal:pset"]')).map(b => b.dataset.place) : [],
+               labels: s ? Array.from(s.querySelectorAll('[data-act="gal:pset"]')).map(b => b.textContent.trim()) : [],
+               dupes: s ? (() => { const c = Array.from(s.querySelectorAll('[data-act="gal:pset"]')).map(b => b.dataset.place); return c.length - new Set(c).size; })() : -1,
+               items: window.__travel.ST.trips[0].items.map(i => i.title),
+               saveBtn: !!(s && s.querySelector('[data-act="gal:psave"]')),
+               clearBtn: !!(s && s.querySelector('[data-act="gal:pclear"]')),
+               panels: Array.from(document.querySelectorAll('.galpanel')).map(x => x.dataset.place),
                input: s && s.querySelector('.cplace') ? s.querySelector('.cplace').value : '',
                head: s ? s.querySelector('.cshead').innerText.replace(/\\s+/g, ' ').trim() : '' }; }""")
     page.screenshot(path=os.path.join(SHOTS, "gallery-place-picker.png"))
@@ -1431,6 +1445,14 @@ def place_checks(out):
             and mv_by["평창 휴게소"]["count"] == 1
             and mv_by["위치 미분류"]["count"] == mv["first"]["total"] - 1
             and mv["meta"][mv["first"]["id"]]["place"] == "평창 휴게소",
+        "📍 장소 지정 칭 = 갤러리 장소 패널만(순서도 같음)": picker["open"]
+            and picker["chips"] == [p for p in picker["panels"] if p != "위치 미분류"] and len(picker["chips"]) >= 3,
+        "📍 장소 지정 — 일정·정산 항목 제목은 칩에 없음": "아침 식사" in picker["items"]
+            and "숙박 체크인" in picker["items"]
+            and not ({"아침 식사", "숙박 체크인", "위치 미분류"} & set(picker["chips"])),
+        "📍 장소 지정 — 중복 없음 · 직접 입력+저장 그대로": picker["dupes"] == 0
+            and picker["saveBtn"] and picker["labels"] == list(picker["chips"])
+            and picker["head"].startswith("📍 장소 지정"),
         "🗑 패널 삭제 → 사진은 위치 미분류로(안 지움)": "평창 휴게소" not in rm_names
             and rm_by["위치 미분류"]["count"] == rm["unclass_before"] + 1
             and rm["grid"] == rm["grid_before"],
