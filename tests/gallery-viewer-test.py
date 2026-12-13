@@ -202,7 +202,7 @@ def route_handler(route):
         part = int(q.get("part", ["0"])[0])
         data = route.request.post_data_buffer or b""
         MP_CHUNKS.setdefault(key, {})[part] = len(data)
-        MP_PARTS.append({"key": key, "part": part, "size": len(data),
+        MP_PARTS.append({"key": key, "part": part, "size": len(data), "method": route.request.method,
                          "type": (route.request.headers.get("content-type") or "")})
         route.fulfill(status=200, headers=headers, body=json.dumps(
             {"ok": True, "partNumber": part, "etag": "e%d" % part}))
@@ -1494,6 +1494,7 @@ def media_checks(out):
             and "lat" not in tq and tch["types"][-1]["type"] == "video/mp4",
         "큰 동영상 9MB → 멀티파트 2조각(8MB+1MB) · 완료": big_init.get("type") == "video/mp4"
             and len(parts) == 2 and sizes == [1024 * 1024, 8 * 1024 * 1024]
+            and all(p["method"] == "POST" for p in parts)
             and done.get("parts") == 2 and done.get("size") == 9 * 1024 * 1024
             and any(p["videos"] >= 1 for p in mp["panels"]),
         "type 빈 MOV → video/quicktime 로 보냄": mov["types"][-1]["type"] == "video/quicktime",

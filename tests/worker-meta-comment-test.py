@@ -259,6 +259,10 @@ async () => {
   check('공유 멀티파트 완료(토큰 없이)', sc.status === 200 && sc.json.size === 512, JSON.stringify(sc.json));
   const fsmall = await upload('/family/' + famKey + '/trip/t1/upload?name=c.mov', bytes5, 'application/octet-stream', null);
   check('가족 단일 업로드 — .mov type 보정', fsmall.status === 200 && fsmall.json.type === 'video/quicktime', JSON.stringify(fsmall.json));
+  const pre = await worker.fetch(new Request('https://w.test/upload/part?key=x&uploadId=y&part=1', {
+    method: 'OPTIONS', headers: { 'Origin': 'https://nohhyunwook.github.io', 'Access-Control-Request-Method': 'PUT' } }), env);
+  const allow = pre.headers.get('Access-Control-Allow-Methods') || '';
+  check('CORS preflight — PUT·POST 모두 허용(멀티파트 조각)', pre.status === 204 && /PUT/.test(allow) && /POST/.test(allow), allow);
 
   return out;
 }

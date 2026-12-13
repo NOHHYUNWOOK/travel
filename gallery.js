@@ -459,7 +459,7 @@
     for (let off = 0, i = 1; off < blob.size; off += chunk, i++) {
       setStatus('올리는 중… ' + name + ' · ' + Math.min(99, Math.round(off / Math.max(1, blob.size) * 100)) + '%');
       const j = await jsonOf(await fetch(mpUrl(tripId, 'part', ['key=' + encodeURIComponent(key), 'uploadId=' + encodeURIComponent(uploadId), 'part=' + i]), {
-        method: 'PUT', headers: Object.assign(authHeaders(), { 'Content-Type': mime }),
+        method: 'POST', headers: Object.assign(authHeaders(), { 'Content-Type': mime }),
         body: blob.slice(off, Math.min(blob.size, off + chunk)),
       }));
       parts.push({ partNumber: j.partNumber || i, etag: j.etag });
