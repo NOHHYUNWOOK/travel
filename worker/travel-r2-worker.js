@@ -1377,10 +1377,10 @@ export default {
         return sendFile(key, request);
       }
 
-      /* --- 삭제 (관리자만) --- */
+      /* --- 삭제 (관리자만) — 사진(trips/…)과 메타(meta/…)를 지울 수 있습니다 --- */
       if ((path === '/object' || path === '/delete') && (request.method === 'DELETE' || request.method === 'POST')) {
         const key = url.searchParams.get('key') || '';
-        if (!key.startsWith('trips/')) return json({ ok: false, error: 'bad key' }, 400);
+        if (!key.startsWith('trips/') && !key.startsWith('meta/')) return json({ ok: false, error: 'bad key' }, 400);
         await env.BUCKET.delete(key);
         return json({ ok: true, key });
       }
