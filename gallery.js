@@ -1039,18 +1039,20 @@
     }
     root.querySelector('.vcount').textContent = (v.idx + 1) + ' / ' + photos.length;
     root.querySelector('.vsize').textContent = fmtSize(p.size);
-    /* 📷 등록자 이름 — 잠금을 풀었으면 이름을 눌러 바로 바꿀 수 있습니다 */
+    /* 📷 등록자 이름 — 잠금을 풀었으면 이름을 눌러 바로 바꿀 수 있습니다.
+       아직 등록자가 없는 사진(예전에 올린 사진)은 `＋ 등록자`로 지정할 수 있게 합니다. */
     const uw = root.querySelector('.vwho');
     if (uw) {
       const un = whoOf(p);
-      uw.textContent = un;
-      uw.hidden = !un;
-      uw.className = 'vwho' + (un ? ' w-' + whoClass(un) : '');
-      if (editOn() && on()) {
+      const can = editOn() && on();
+      uw.textContent = un || (can ? '＋ 등록자' : '');
+      uw.hidden = !un && !can;
+      uw.className = 'vwho' + (un ? ' w-' + whoClass(un) : (can ? ' empty' : ''));
+      if (can) {
         uw.dataset.act = 'gal:whoedit';
         uw.setAttribute('role', 'button');
         uw.tabIndex = 0;
-        uw.title = '등록자 바꾸기';
+        uw.title = un ? '등록자 바꾸기' : '등록자 지정';
       } else {
         delete uw.dataset.act;
         uw.removeAttribute('role');

@@ -687,6 +687,7 @@ body.colresizing .colgrip::after{ background:#d9a520; }
   background:rgba(255,255,255,.14); color:#e0f2fe; white-space:nowrap;
 }
 .viewer .vtop .vwho[hidden]{ display:none; }
+.viewer .vtop .vwho.empty{ background:rgba(255,255,255,.10); color:#cfe3f4; font-weight:700; }
 .viewer .vtop .vwho.w-dad{ background:rgba(37,99,235,.55); }
 .viewer .vtop .vwho.w-mom{ background:rgba(219,39,119,.55); }
 .viewer .vtop .vwho.w-one{ background:rgba(217,119,6,.55); }

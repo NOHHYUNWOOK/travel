@@ -64,6 +64,7 @@ ITEMS = []
 VIEW_META = {"places": {}, "comments": {}}
 PUSH_SUBS = []
 PUSH_NOTIFY = []
+META_CALLS = []
 SENT = []
 SENT_KEEP = []
 
@@ -76,6 +77,7 @@ def reset_items():
     VIEW_META["comments"].clear()
     del PUSH_SUBS[:]
     del PUSH_NOTIFY[:]
+    del META_CALLS[:]
     del SENT[:]
 
 
@@ -433,6 +435,7 @@ def ui_route(route):
     if "/meta" in url and method == "POST":
         body = json.loads(route.request.post_data or "{}")
         if "uploader" in body:
+            META_CALLS.append(body)
             for it in ITEMS:
                 if it["key"] == body.get("key"):
                     it["uploader"] = body["uploader"]
@@ -536,6 +539,34 @@ def run_ui(pw, browser, out):
                act: w ? (w.dataset.act || '') : '' };
     }""")
     page.screenshot(path=os.path.join(SHOTS, "travel-uploader-viewer-390.png"))
+
+    # 등록자가 없는 예전 사진 — 뷰어에서 ＋ 등록자 로 지정
+    for _ in range(4):
+        page.keyboard.press("ArrowRight")
+        page.wait_for_timeout(260)
+    out["등록자 없음"] = page.evaluate("""() => {
+      const w = document.querySelector('#layer .vtop .vwho');
+      return { count: (document.querySelector('#layer .vcount') || {}).textContent,
+               text: w ? w.textContent : '', hidden: w ? w.hidden : null,
+               cls: w ? w.className : '', act: w ? (w.dataset.act || '') : '' };
+    }""")
+    page.click("#layer .vtop .vwho")
+    page.wait_for_timeout(350)
+    out["등록자 시트"] = page.evaluate("""() => ({
+      open: !!document.querySelector('#layer .csheet.who'),
+      chips: Array.from(document.querySelectorAll('#layer .csheet.who .whochip')).map(b => b.dataset.who),
+      on: (document.querySelector('#layer .csheet.who .whochip.on') || {}).dataset ? document.querySelector('#layer .csheet.who .whochip.on').dataset.who : '' })""")
+    page.screenshot(path=os.path.join(SHOTS, "travel-uploader-assign-390.png"))
+    page.click('#layer .csheet.who [data-act="gal:whoset"][data-who="은우"]')
+    page.wait_for_timeout(900)
+    out["등록자 지정 뒤"] = page.evaluate("""() => {
+      const w = document.querySelector('#layer .vtop .vwho');
+      const ph = document.querySelector('.ph[data-id="t1/p5.png"]');
+      return { who: w ? w.textContent : '', cls: w ? w.className : '',
+               badge: ph && ph.querySelector('.ubdg') ? ph.querySelector('.ubdg').textContent.trim() : '',
+               counts: Array.from(document.querySelectorAll('#galWhoBar .who-c')).map(x => x.textContent) };
+    }""")
+    out["메타 호출"] = list(META_CALLS)
     page.keyboard.press("Escape")
     page.wait_for_timeout(300)
 
@@ -632,6 +663,12 @@ def ui_checks(out):
     v = out["뷰어 등록자"]
     c["뷰어 상단에 등록자"] = v["text"] == "아빠" and v["hidden"] is False and "w-dad" in v["cls"]
     c["뷰어 등록자 — 관리자만 수정(act)"] = v["act"] == "gal:whoedit"
+    n = out["등록자 없음"]
+    c["등록자 없는 사진 — 뷰어에 ＋ 등록자"] = n["count"] == "5 / 8" and n["text"] == "＋ 등록자" and n["hidden"] is False and n["act"] == "gal:whoedit"
+    c["등록자 시트 — 4명 칩·현재 없음"] = out["등록자 시트"]["open"] and out["등록자 시트"]["chips"] == ["아빠", "엄마", "선우", "은우"] and out["등록자 시트"]["on"] == ""
+    a2 = out["등록자 지정 뒤"]
+    c["등록자 지정 → 뷰어·배지·카운트 갱신"] = a2["who"] == "은우" and "w-two" in a2["cls"] and a2["badge"] == "은우" and a2["counts"] == ["3", "2", "1", "1"]
+    c["등록자 지정 — POST /meta {key, uploader}"] = any(m.get("key") == "t1/p5.png" and m.get("uploader") == "은우" for m in out["메타 호출"])
     b0 = out["알림 버튼"]
     c["🔔 알림 버튼 있음"] = bool(b0) and b0["pressed"] == "false"
     a = out["알림 켠 뒤"]
@@ -644,7 +681,7 @@ def ui_checks(out):
     m = out["새 사진 메시지"]
     c["새 사진 메시지 → 목록 새로고침"] = m["after"] == m["before"] + 1
     c["새 사진 메시지 → 토스트"] = "새 사진" in (m["toast"] or "")
-    c["새 사진 메시지 → 칩 숫자 갱신(은우 1)"] = m["bar"] == ["3", "2", "1", "1"]
+    c["새 사진 메시지 → 칩 숫자 갱신(은우 2)"] = m["bar"] == ["3", "2", "1", "2"]
     r = out["배지 리셋"]
     c["앱 열면 clearAppBadge·unread 0"] = r["cleared"] >= 1 and r["unread"] == 0
     l = out["360 레이아웃"]
