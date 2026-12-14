@@ -109,6 +109,9 @@ MP_INITS = []
 MP_PARTS = []
 MP_DONES = []
 MP_CHUNKS = {}
+# 🔔 새 사진 알림(Web Push) — 모의 구독·발송 기록
+PUSH_SUBS = []
+PUSH_NOTIFY = []
 
 
 JPG_1PX = base64.b64decode(
@@ -129,6 +132,8 @@ def reset_items():
     del MP_PARTS[:]
     del MP_DONES[:]
     MP_CHUNKS.clear()
+    del PUSH_SUBS[:]
+    del PUSH_NOTIFY[:]
 
 
 def eff_place(it):
@@ -218,6 +223,26 @@ def route_handler(route):
     method = route.request.method
     headers = {"Access-Control-Allow-Origin": "*", "Content-Type": "application/json; charset=utf-8"}
     q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    # 🔔 Web Push — 공개키·구독·발송 (모의)
+    if "/push/" in url:
+        body = {}
+        try:
+            body = json.loads(route.request.post_data or "{}")
+        except Exception:
+            body = {}
+        if url.endswith("/push/vapid-key"):
+            route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True, "key": "B" + "A" * 86}))
+            return
+        if "/push/subscribe" in url:
+            PUSH_SUBS.append({"url": url, "body": body})
+            route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True, "id": "s1"}))
+            return
+        if "/push/notify" in url:
+            PUSH_NOTIFY.append({"url": url, "body": body})
+            route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True, "sent": 1, "gone": 0}))
+            return
+        route.fulfill(status=404, headers=headers, body=json.dumps({"ok": False, "error": "not found"}))
+        return
     if "/upload/init" in url:
         name = q.get("name", ["up.mp4"])[0]
         typ = q.get("type", ["application/octet-stream"])[0]
@@ -850,10 +875,24 @@ def run(pw, out):
     page.wait_for_timeout(300)
     out["작업 전 전체 펼침"] = placebar_state(page)
 
-    # ① 버튼 → 어떤 input 이 열리는지
+    # ① 버튼 → 어떤 input 이 열리는지 (내 이름이 없으면 먼저 누구인지 고르는 시트)
     page.evaluate("""() => { window.__picked = []; window.__oc = HTMLInputElement.prototype.click;
       HTMLInputElement.prototype.click = function(){ window.__picked.push(this.id); }; }""")
     page.click('.toolbar [data-act="gal:pick"]')
+    page.wait_for_timeout(250)
+    out["이름 없이 버튼"] = page.evaluate("""() => ({
+      picked: window.__picked, sheet: !!document.querySelector('#layer .whopick'),
+      chips: Array.from(document.querySelectorAll('#layer .whopick .whochip')).map(b => b.dataset.who),
+      title: (document.querySelector('#layer .whopick .cshead') || {}).textContent || '',
+    })""")
+    page.screenshot(path=os.path.join(SHOTS, "gallery-who-pick-first.png"))
+    page.click('#layer .whopick [data-act="gal:whopickset"][data-who="아빠"]')
+    page.wait_for_timeout(250)
+    out["이름 고른 뒤"] = page.evaluate("""() => ({
+      picked: window.__picked, sheet: !!document.querySelector('#layer .whopick'),
+      saved: localStorage.getItem('travel.gal.author'),
+      whome: (document.querySelector('#galWhoBar .whome') || {}).title || '',
+    })""")
     out["버튼이 연 input"] = page.evaluate("() => window.__picked")
     page.evaluate("() => { HTMLInputElement.prototype.click = window.__oc; }")
 
@@ -864,6 +903,8 @@ def run(pw, out):
                      "items": len(ITEMS), "grid": page.evaluate("() => document.querySelectorAll('.grid3 .ph').length")}
     page.wait_for_timeout(600)
     n1 = len(ITEMS)
+    out["업로드 uploader"] = [u for u in UPLOAD_URLS if "uploader=" in u]
+    out["알림 호출"] = list(PUSH_NOTIFY)
     page.screenshot(path=os.path.join(SHOTS, "gallery-02-grid-after-upload.png"))
 
     # ③ 뷰어 열기
@@ -1765,6 +1806,16 @@ def main():
         "🎬 보조 버튼·#galVideo 없음 · 툴바 ＋ 사진·영상": inp["videoInput"] is False
             and "＋ 사진·영상" in inp["toolbar"] and "🎬" not in inp["toolbar"],
         "＋ 사진·영상 → galFile 하나": out["버튼이 연 input"] == ["galFile"],
+        "이름 없으면 먼저 등록자 시트(파일 선택 전)": out["이름 없이 버튼"]["picked"] == [] and out["이름 없이 버튼"]["sheet"]
+            and out["이름 없이 버튼"]["chips"] == ["아빠", "엄마", "선우", "은우"],
+        "등록자 고르면 저장 + 바로 파일 선택": out["이름 고른 뒤"]["saved"] == "아빠" and not out["이름 고른 뒤"]["sheet"]
+            and out["이름 고른 뒤"]["picked"] == ["galFile"],
+        "올릴 때 uploader=아빠 로 보냄": len(out["업로드 uploader"]) >= 3
+            and all("uploader=" + urllib.parse.quote("아빠") in u for u in out["업로드 uploader"]),
+        "배치 끝나면 알림 1번 (3장·아빠·구독 없음)": any(
+            h["body"].get("count") == 3 and h["body"].get("uploader") == "아빠"
+            and h["body"].get("excludeEndpoint") == "" and h["url"].endswith("/push/notify")
+            for h in out["알림 호출"]),
         "올리는 중… 1 / 3 표시": any("올리는 중" in s and "1 / 3" in s for s in ups["statusSeen"]),
         "올린 뒤 토스트 + 목록 13장": "3개 올렸습니다" in ups["toast"] and ups["grid"] == 13,
         "뷰어 1 / N": out["열림"]["count"] == "1 / %d" % n1 and out["열림"]["prevDisabled"] and not out["열림"]["nextDisabled"],

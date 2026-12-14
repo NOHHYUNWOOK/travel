@@ -5,7 +5,27 @@
    ========================================================================= */
 (function () {
   const T = () => window.__travel;
-  const G = { cache: {}, loading: {}, urls: {}, status: '', viewer: null, pending: 0, sharing: false, places: {}, ui: {} };
+  const G = { cache: {}, loading: {}, urls: {}, status: '', viewer: null, pending: 0, sharing: false, places: {}, ui: {}, who: '', pushOn: false, pickAfter: null };
+  /* 📷 등록자 — 가족 네 사람. 댓글 이름과 같은 localStorage(travel.gal.author)를 함께 씁니다 */
+  const WHO = ['아빠', '엄마', '선우', '은우'];
+  const WHO_CLS = { '아빠': 'dad', '엄마': 'mom', '선우': 'one', '은우': 'two' };
+  function whoClass(n) { return WHO_CLS[n] || 'etc'; }
+  function whoOf(p) { return String((p && p.uploader) || '').trim(); }
+  function myName() { return String(authorName() || '').trim(); }
+  function whoCounts(photos) {
+    const c = {};
+    WHO.forEach(n => { c[n] = 0; });
+    (photos || []).forEach(p => { const u = whoOf(p); if (u && c[u] != null) c[u]++; });
+    return c;
+  }
+  function whoFilter(photos) {
+    if (!G.who) return photos || [];
+    return (photos || []).filter(p => whoOf(p) === G.who);
+  }
+  function uploaderQuery() {
+    const n = myName();
+    return n ? '&uploader=' + encodeURIComponent(n) : '';
+  }
 
   function cfg() { return T().GAL; }
   /* 🔗 가족 공유 링크로 열었을 때 — 토큰 없이 shareId 로만 오갑니다 */
@@ -379,6 +399,7 @@
           created: x.uploaded || 0, src: fileUrl(tripId, x.key),
           place: String(x.place || ''), lat: typeof x.lat === 'number' ? x.lat : null, lng: typeof x.lng === 'number' ? x.lng : null,
           takenAt: String(x.takenAt || ''), comments: Array.isArray(x.comments) ? x.comments : [],
+          uploader: String(x.uploader || ''),
         }));
       } else {
         const rows = await idbAll(tripId);
@@ -389,6 +410,7 @@
             id: p.id, name: p.name, size: p.blob.size, type: p.type, created: p.created, src: G.urls[p.id],
             place: String(p.place || ''), lat: typeof p.lat === 'number' ? p.lat : null, lng: typeof p.lng === 'number' ? p.lng : null,
             takenAt: String(p.takenAt || ''), comments: Array.isArray(p.comments) ? p.comments : [],
+            uploader: String(p.uploader || ''),
           };
         });
       }
@@ -448,7 +470,7 @@
   }
   /* 작은 파일 — 한 번에 PUT (Worker 가 body 스트림을 R2 에 그대로 넘깁니다) */
   async function putSingle(tripId, name, blob, mime, geo) {
-    const r = await fetch(uploadUrl(tripId, name) + geoQuery(geo), {
+    const r = await fetch(uploadUrl(tripId, name) + geoQuery(geo) + uploaderQuery(), {
       method: 'POST', headers: Object.assign(authHeaders(), { 'Content-Type': mime }), body: blob,
     });
     return jsonOf(r);
@@ -456,7 +478,7 @@
   /* 큰 동영상 — 8MB 씩 나눠 올리고 R2 에서 합칩니다(init → part×N → complete) */
   async function putMultipart(tripId, name, blob, mime, geo) {
     const j0 = await jsonOf(await fetch(
-      mpUrl(tripId, 'init', ['name=' + encodeURIComponent(name), 'type=' + encodeURIComponent(mime)]) + geoQuery(geo),
+      mpUrl(tripId, 'init', ['name=' + encodeURIComponent(name), 'type=' + encodeURIComponent(mime)]) + geoQuery(geo) + uploaderQuery(),
       { method: 'POST', headers: authHeaders() }));
     const key = String(j0.key || ''), uploadId = String(j0.uploadId || '');
     if (!key || !uploadId) throw new Error('멀티파트 업로드를 시작하지 못했습니다');
@@ -472,7 +494,7 @@
     }
     return jsonOf(await fetch(mpUrl(tripId, 'complete'), {
       method: 'POST', headers: Object.assign(authHeaders(), { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ key: key, uploadId: uploadId, parts: parts }),
+      body: JSON.stringify({ key: key, uploadId: uploadId, parts: parts, uploader: myName() }),
     }));
   }
   async function addFiles(fileList) {
@@ -529,7 +551,7 @@
           await idbPut({
             id: 'p' + Date.now() + Math.random().toString(36).slice(2, 6), tripId: t.id, name: name, type: mime, blob: blob,
             created: Date.now(), place: geo ? (geo.place || '') : '', lat: geo ? geo.lat : null, lng: geo ? geo.lng : null,
-            takenAt: geo ? geo.takenAt : '', comments: [],
+            takenAt: geo ? geo.takenAt : '', comments: [], uploader: myName(),
           });
         }
         n++;
@@ -542,6 +564,8 @@
     G.cache[t.id] = null; delete G.cache[t.id];
     await load(t.id);
     setStatus('');
+    /* 📷 한 번에 여러 장을 올려도 알림은 1번 — 가족 기기로 (올린 기기는 빼고) */
+    if (n) notifyNewPhotos(t.id, t.title, n);
     /* 뷰어를 열어 둔 채 올렸으면 그 자리에서 목록을 따라오게 — 지금 보던 사진은 유지하고 장 수만 갱신 */
     if (G.viewer && G.viewer.trip.id === t.id) {
       const ps = G.cache[t.id] || [];
@@ -574,10 +598,12 @@
   function thumbHtml(p) {
     const vid = isVideo(p);
     const n = (p.comments || []).length;
+    const u = whoOf(p);
     const thumb = vid
       ? '<div class="upl" style="background:#0f172a;color:#cfe3f4"><span class="ic">🎬</span><span>' + esc2((p.name || '').slice(-14)) + '</span></div>'
       : '<img src="' + esc2(p.src) + '" loading="lazy" alt="' + esc2(p.name || '') + '">';
     return '<div class="ph" data-act="gal:view" data-id="' + esc2(p.id) + '" data-place="' + esc2(placeOf(p)) + '">' + thumb +
+      (u ? '<span class="ubdg w-' + whoClass(u) + '">' + esc2(u) + '</span>' : '') +
       (vid ? '<span class="vb">▶ 동영상</span>' : '') +
       (n ? '<span class="cbdg" aria-label="댓글 ' + n + '개">💬 ' + n + '</span>' : '') +
       (editOn() ? '<button class="del" data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">✕</button>' : '') + '</div>';
@@ -653,8 +679,8 @@
     if (st.mode === 'manual') return !st.closed[place];
     return false;
   }
-  /* 갤러리에 새로 들어올 때(탭 이동·여행 전환) 모두 접힌 상태로 되돌립니다 */
-  function resetPanels() { G.ui = {}; }
+  /* 갤러리에 새로 들어올 때(탭 이동·여행 전환) 모두 접힌 상태와 전체 보기로 되돌립니다 */
+  function resetPanels() { G.ui = {}; G.who = ''; }
   function jumpGroups(photos) {
     const t = trip();
     return panelGroups(photos, t ? G.places[t.id] : []);
@@ -745,13 +771,201 @@
     }
   }
 
+  /* ---------------- 📷 등록자 바 (4명별 업로드 개수 · 내 이름 · 알림) ---------------- */
+  function whoBarHtml(all) {
+    const c = whoCounts(all);
+    const me = myName();
+    return '<div id="galWhoBar" class="whobar" role="group" aria-label="등록자별로 보기">' +
+      '<button type="button" class="whome' + (me ? ' has' : ' need') + '" data-act="gal:mywho" aria-label="내 이름 고르기" title="내 이름: ' + esc2(me || '아직 없음') + '">👤</button>' +
+      WHO.map(n => '<button type="button" class="whochip w-' + whoClass(n) + (G.who === n ? ' on' : '') + (me === n ? ' me' : '') + '" data-act="gal:who" data-who="' + n + '" ' +
+        'aria-pressed="' + (G.who === n ? 'true' : 'false') + '" title="' + n + '이(가) 올린 사진만 보기">' +
+        '<i aria-hidden="true"></i>' + n + '<span class="who-c">' + c[n] + '</span></button>').join('') +
+      '</div>';
+  }
+  /* 내 이름 표시만 화면에서 바로 바꿉니다(다시 그리면 파일 선택이 끊기므로) */
+  function paintMyName() {
+    const me = myName();
+    const bar = document.getElementById('galWhoBar');
+    if (!bar) return;
+    Array.prototype.forEach.call(bar.querySelectorAll('.whochip'), b => {
+      b.classList.toggle('me', (b.dataset.who || '') === me);
+    });
+    const mb = bar.querySelector('.whome');
+    if (mb) {
+      mb.classList.toggle('has', !!me);
+      mb.classList.toggle('need', !me);
+      mb.title = '내 이름: ' + (me || '아직 없음');
+    }
+  }
+
+  /* ---------------- 🔔 알림 (Web Push) · 앱 아이콘 배지 ---------------- */
+  const PUSH_DB = 'travel-push-db';
+  function pushIdb(mode, val) {
+    return new Promise((res, rej) => {
+      const rq = indexedDB.open(PUSH_DB, 1);
+      rq.onupgradeneeded = () => { const d = rq.result; if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv'); };
+      rq.onsuccess = () => {
+        const d = rq.result;
+        try {
+          const st = d.transaction('kv', mode === 'get' ? 'readonly' : 'readwrite').objectStore('kv');
+          const q = mode === 'get' ? st.get('unread') : st.put(val, 'unread');
+          q.onsuccess = () => res(q.result);
+          q.onerror = () => rej(q.error);
+        } catch (e) { rej(e); }
+      };
+      rq.onerror = () => rej(rq.error);
+    });
+  }
+  /* 앱을 보는 중에는 아이콘 배지·미확인 개수를 0 으로 */
+  async function resetBadge() {
+    G.unread = 0;
+    try { if (navigator.clearAppBadge) await navigator.clearAppBadge(); } catch (e) { }
+    try { await pushIdb('put', 0); } catch (e) { }
+  }
+  function pushSupported() {
+    return ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+  }
+  function b64uToBytes(s) {
+    const t = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(t + (t.length % 4 ? '='.repeat(4 - (t.length % 4)) : ''));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function pushUrls(kind) {
+    if (fam()) return base() + '/family/' + encodeURIComponent(fkey()) + '/push/' + kind;
+    return base() + '/push/' + kind;
+  }
+  async function swReg() {
+    if (!('serviceWorker' in navigator)) return null;
+    try { await navigator.serviceWorker.register('./sw.js'); } catch (e) { }
+    try { return await navigator.serviceWorker.ready; } catch (e) { return null; }
+  }
+  function deviceId() {
+    let id = '';
+    try { id = localStorage.getItem('travel.deviceId') || ''; } catch (e) { }
+    if (!id) {
+      id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      try { localStorage.setItem('travel.deviceId', id); } catch (e) { }
+    }
+    return id;
+  }
+  async function currentSub() {
+    try {
+      if (!('serviceWorker' in navigator)) return null;
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg || !reg.pushManager) return null;
+      return await reg.pushManager.getSubscription();
+    } catch (e) { return null; }
+  }
+  function paintPushBtn() {
+    const b = document.getElementById('galPushBtn');
+    if (!b) return;
+    b.classList.toggle('on', !!G.pushOn);
+    b.setAttribute('aria-pressed', G.pushOn ? 'true' : 'false');
+    b.title = G.pushOn ? '새 사진 알림 켜짐' : '새 사진 알림 켜기';
+    b.setAttribute('aria-label', G.pushOn ? '새 사진 알림 켜짐' : '새 사진 알림 켜기');
+    const l = b.querySelector('.pb-lbl'); if (l) l.textContent = G.pushOn ? ' 알림 켜짐' : ' 알림 켜기';
+  }
+  async function syncPushBtn() {
+    if (!document.getElementById('galPushBtn')) return;
+    G.pushOn = false;
+    try {
+      if (pushSupported() && Notification.permission === 'granted') G.pushOn = !!(await currentSub());
+    } catch (e) { }
+    paintPushBtn();
+  }
+  async function togglePush() {
+    if (G.pushOn && Notification.permission === 'granted') {
+      /* 이미 켜져 있으면 서버 구독만 다시 맞춰 둡니다(가족 링크가 바뀌었을 때) */
+      const s = await currentSub();
+      if (s) {
+        try { await postJson(pushUrls('subscribe'), { subscription: s.toJSON ? s.toJSON() : s, member: myName(), deviceId: deviceId() }); } catch (e) { }
+        toast('🔔 새 사진 알림이 켜져 있습니다', { ms: 2600 });
+        return;
+      }
+    }
+    if (!on()) { toast('R2 설정이 없어 알림을 켤 수 없습니다'); return; }
+    if (shared() && !fam()) { toast('이 공유 링크에서는 알림을 켤 수 없습니다 — 가족 링크로 열어 주세요', { ms: 3800 }); return; }
+    if (!pushSupported()) {
+      toast('이 브라우저는 앱 알림을 지원하지 않습니다. 아이폰은 홈 화면에 추가한 뒤 열어 주세요.', { ms: 5200 });
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === 'default') { try { perm = await Notification.requestPermission(); } catch (e) { perm = 'denied'; } }
+    if (perm !== 'granted') { toast('알림이 차단되어 있습니다 — 브라우저 설정에서 이 사이트의 알림을 허용해 주세요', { ms: 5200 }); return; }
+    const reg = await swReg();
+    if (!reg) { toast('알림 준비에 실패했습니다 — 새로고침한 뒤 다시 시도해 주세요', { ms: 4200 }); return; }
+    let sub = null;
+    try { sub = await reg.pushManager.getSubscription(); } catch (e) { sub = null; }
+    if (!sub) {
+      let key = '';
+      try { const j = await jsonOf(await fetch(pushUrls('vapid-key'), { cache: 'no-store' })); key = String(j.key || ''); } catch (e) { key = ''; }
+      if (!key) { toast('알림 키를 받지 못했습니다 — 잠시 뒤 다시 시도해 주세요', { ms: 4200 }); return; }
+      try {
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(key) });
+      } catch (e) {
+        toast('알림을 켜지 못했습니다: ' + ((e && e.message) || e), { ms: 4600 });
+        return;
+      }
+    }
+    try {
+      await postJson(pushUrls('subscribe'), { subscription: sub.toJSON ? sub.toJSON() : sub, member: myName(), deviceId: deviceId() });
+    } catch (e) {
+      toast('알림 등록에 실패했습니다: ' + e.message, { ms: 4600 });
+      return;
+    }
+    G.pushOn = true;
+    paintPushBtn();
+    toast('🔔 새 사진이 올라오면 알려 드릴게요', { ms: 3000 });
+  }
+  /* 올린 배치가 끝나면 가족 폰으로 알림 1회 — 올린 기기는 빼고 */
+  async function notifyNewPhotos(tripId, title, count) {
+    if (!on() || !count) return;
+    if (shared() && !fam()) return;
+    let sub = null;
+    try { sub = await currentSub(); } catch (e) { }
+    try {
+      await postJson(pushUrls('notify'), {
+        tripId: tripId, tripTitle: String(title || ''), uploader: myName(), count: count,
+        url: location.origin + location.pathname + location.search,
+        excludeEndpoint: sub ? sub.endpoint : '',
+      });
+    } catch (e) { }
+  }
+  /* 알림을 눌러 앱이 열렸거나, 앱을 보는 중 새 사진 알림이 오면 목록을 새로 */
+  (function bindPush() {
+    if (!('serviceWorker' in navigator)) return;
+    try {
+      navigator.serviceWorker.addEventListener('message', e => {
+        const d = e.data || {};
+        if (d.type !== 'TRAVEL_NEW_PHOTOS') return;
+        G.unread = Number(d.unread) || 0;
+        const t = trip();
+        if (t && (!d.tripId || d.tripId === t.id)) {
+          delete G.cache[t.id];
+          load(t.id);
+          toast('📷 새 사진이 올라왔습니다' + (G.unread > 1 ? ' · 새 알림 ' + G.unread + '개' : ''), { ms: 3200 });
+        }
+        resetBadge();
+      });
+    } catch (e) { }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) resetBadge(); });
+    window.addEventListener('focus', () => { if (!document.hidden) resetBadge(); });
+  })();
+
   /* ---------------- 탭 HTML ---------------- */
   function tabHtml(t) {
     if (!G.cache[t.id] && !G.loading[t.id]) load(t.id);
+    /* 갤러리에 들어올 때 앱 아이콘 배지·미확인 개수를 지우고 🔔 상태를 맞춥니다 */
+    if (Date.now() - (G.badgeAt || 0) > 20000) { G.badgeAt = Date.now(); resetBadge(); }
+    try { setTimeout(syncPushBtn, 0); } catch (e) { }
     /* 장소 버튼 줄(sticky)이 탭 줄 바로 아래에 붙도록 높이를 다시 썹니다 — 줄이 붙기 전 안전하게 */
     try { requestAnimationFrame(syncStickyTop); } catch (e) { setTimeout(syncStickyTop, 0); }
     const sh = guest();
-    const photos = G.cache[t.id] || [];
+    const allPhotos = G.cache[t.id] || [];
+    /* 📷 등록자 칩을 누르면 그 사람이 올린 사진만 (칩 숫자는 항상 전체 기준) */
+    const photos = whoFilter(allPhotos);
     const notice = on()
       ? (fam()
         ? '<div class="notice blue"><div>👨‍👩‍👧‍👦 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
@@ -760,13 +974,21 @@
         : '')
       : '<div class="notice"><div><b>R2 미설정</b> — 지금 올리는 사진은 <b>이 기기에만</b> 저장됩니다. ⚙ 설정에서 Worker 주소·토큰을 넣으면 폰·PC에서 함께 봅니다.</div></div>';
     const hasPanels = !!(photos.length || (G.places[t.id] || []).length);
-    const grid = hasPanels ? panelsHtml(photos) : '<div class="empty" style="margin:12px"><span class="big">📷</span><p>' + (G.loading[t.id] ? '사진을 불러오는 중…' : (sh ? '아직 사진이 없습니다.<br>가족이 찍은 사진·영상을 여기서 바로 올려 보세요.' : '아직 사진이 없습니다.<br>여행 중 찍은 사진·영상을 올려 보세요.')) + '</p>' +
+    const noMatch = !!G.who && !photos.length;
+    const grid = noMatch
+      ? '<div class="empty" style="margin:12px"><span class="big">🔎</span><p>' + esc2(G.who) + ' 님이 올린 사진·영상이 없습니다.<br>같은 칩을 한 번 더 누르면 전체로 돌아갑니다.</p></div>'
+      : hasPanels ? panelsHtml(photos) : '<div class="empty" style="margin:12px"><span class="big">📷</span><p>' + (G.loading[t.id] ? '사진을 불러오는 중…' : (sh ? '아직 사진이 없습니다.<br>가족이 찍은 사진·영상을 여기서 바로 올려 보세요.' : '아직 사진이 없습니다.<br>여행 중 찍은 사진·영상을 올려 보세요.')) + '</p>' +
       '<button class="btn primary" data-act="gal:pick">＋ 사진·영상</button></div>';
-    return '<div class="toolbar"><div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' + esc2(G.status || ('사진 ' + photos.length + '장')) + '</span></div>' +
+    const statusTxt = G.status || ('사진 ' + photos.length + '장' + (G.who ? ' / 전체 ' + allPhotos.length + '장' : ''));
+    const pushBtn = (!on() || (shared() && !fam())) ? ''
+      : '<button class="btn ghost sm pushbtn" id="galPushBtn" data-act="gal:push" aria-pressed="false" title="새 사진 알림" aria-label="새 사진 알림"><span class="pb-ic">🔔</span><span class="pb-lbl"> 알림 켜기</span></button>';
+    return '<div class="toolbar"><div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' + esc2(statusTxt) + '</span></div>' +
       (sh ? '' : '<button class="btn ghost sm" data-act="settings:open">⚙️ R2 설정</button>') +
+      pushBtn +
       ((sh || !editOn()) ? '' : '<button class="btn ghost sm" data-act="gal:addplace" title="장소 패널 추가" aria-label="장소 패널 추가">＋ 장소</button>') +
       '<button class="btn primary sm" data-act="gal:pick" title="사진·영상 추가" aria-label="사진·영상 추가">＋ 사진·영상</button></div>' +
-      (hasPanels ? jumpBarHtml(photos) : '') +
+      (allPhotos.length ? whoBarHtml(allPhotos) : '') +
+      (hasPanels && !noMatch ? jumpBarHtml(photos) : '') +
       '<div class="tabbody"><div class="card gal">' + notice + grid + '</div>' +
       /* 사진은 accept=image/* 로 두어 누르자마자 폰 갤러리(포토피커) 다중 선택이 바로 열립니다. 동영상은 🎬 보조 버튼으로 */
       '<input type="file" id="galFile" accept="image/*,video/*" multiple hidden>' +
@@ -797,7 +1019,7 @@
     if (!root) {
       layer.innerHTML =
         '<div class="viewer" role="dialog" aria-modal="true" aria-label="사진 보기">' +
-        '<div class="vtop"><span class="vcount"></span><span class="vsize"></span><span class="vstat" style="display:none"></span><span class="spacer"></span>' +
+        '<div class="vtop"><span class="vcount"></span><span class="vsize"></span><span class="vwho" hidden></span><span class="vstat" style="display:none"></span><span class="spacer"></span>' +
         '<button class="vadd" data-act="gal:pick" aria-label="사진·영상 추가" title="사진·영상 추가">＋</button>' +
         '<button class="vplace" data-act="gal:place" aria-label="장소 지정" title="장소 지정">📍</button>' +
         '<button class="vdel" data-act="gal:del" aria-label="삭제">🗑</button>' +
@@ -817,6 +1039,25 @@
     }
     root.querySelector('.vcount').textContent = (v.idx + 1) + ' / ' + photos.length;
     root.querySelector('.vsize').textContent = fmtSize(p.size);
+    /* 📷 등록자 이름 — 잠금을 풀었으면 이름을 눌러 바로 바꿀 수 있습니다 */
+    const uw = root.querySelector('.vwho');
+    if (uw) {
+      const un = whoOf(p);
+      uw.textContent = un;
+      uw.hidden = !un;
+      uw.className = 'vwho' + (un ? ' w-' + whoClass(un) : '');
+      if (editOn() && on()) {
+        uw.dataset.act = 'gal:whoedit';
+        uw.setAttribute('role', 'button');
+        uw.tabIndex = 0;
+        uw.title = '등록자 바꾸기';
+      } else {
+        delete uw.dataset.act;
+        uw.removeAttribute('role');
+        uw.removeAttribute('tabindex');
+        uw.title = '';
+      }
+    }
     const del = root.querySelector('.vdel');
     if (del) { del.dataset.id = p.id; del.style.display = editOn() ? '' : 'none'; }
     /* 📍 장소 지정은 잠금 해제된 관리자만 (가족·공유 화면·잠금 상태는 숨김) */
@@ -948,6 +1189,63 @@
     return s;
   }
   function closeSheets() { const s = document.querySelector('#layer .viewer .csheet'); if (s) s.remove(); }
+
+  /* ---------------- 📷 내 이름 고르기 · 등록자 바꾸기 ---------------- */
+  function whoPickHtml() {
+    return '<div class="cshead"><b>📷 누가 올리나요?</b><span class="sp"></span><button data-act="gal:whopickclose" aria-label="닫기">✕</button></div>' +
+      '<div class="csbody"><div class="pnote">고른 이름이 사진·영상마다 붙습니다. 다음부터는 묻지 않습니다.</div>' +
+      '<div class="whopick-row">' + WHO.map(n => '<button class="whochip big w-' + whoClass(n) + '" data-act="gal:whopickset" data-who="' + n + '"><i aria-hidden="true"></i>' + n + '</button>').join('') + '</div></div>';
+  }
+  function openWhoPick(after) {
+    G.pickAfter = after || null;
+    if (G.viewer) {
+      const s = sheetEl(); if (!s) return;
+      s.className = 'csheet who open';
+      s.innerHTML = whoPickHtml();
+      return;
+    }
+    const layer = document.getElementById('layer');
+    layer.innerHTML = '<div class="mask"><div class="psheet whopick">' + whoPickHtml() + '</div></div>';
+    document.body.style.overflow = 'hidden'; document.body.classList.add('has-modal');
+  }
+  function closeWhoPick() {
+    if (G.viewer) { closeSheets(); return; }
+    document.getElementById('layer').innerHTML = '';
+    document.body.style.overflow = ''; document.body.classList.remove('has-modal');
+  }
+  /* ＋ 사진·영상 — 내 이름이 없으면 먼저 누구인지 고르고 바로 파일 선택으로 */
+  function pickFiles() {
+    const f = document.getElementById('galFile');
+    if (!f) return;
+    if (!myName()) { openWhoPick(() => { try { f.click(); } catch (e) { } }); return; }
+    f.click();
+  }
+  /* 뷰어의 등록자 이름을 눌렀을 때 — 관리자·잠금 해제 상태에서만 */
+  function openWhoEdit() {
+    const v = G.viewer, p = curPhoto();
+    if (!v || !p) return;
+    if (!editOn()) { lockedToast(); return; }
+    const s = sheetEl(); if (!s) return;
+    const cur = whoOf(p);
+    s.className = 'csheet who open';
+    s.innerHTML = '<div class="cshead"><b>📷 등록자</b><span class="sp"></span><button data-act="gal:cclose" aria-label="닫기">✕</button></div>' +
+      '<div class="csbody"><div class="pnote">이 사진·영상을 올린 사람을 고릅니다.</div>' +
+      '<div class="whopick-row">' + WHO.map(n => '<button class="whochip big w-' + whoClass(n) + (cur === n ? ' on' : '') + '" data-act="gal:whoset" data-who="' + n + '"><i aria-hidden="true"></i>' + n + '</button>').join('') + '</div>' +
+      (cur ? '<div class="csrow end"><button class="btn ghost sm" data-act="gal:whoset" data-who="">등록자 지우기</button></div>' : '') +
+      '</div>';
+  }
+  async function saveUploader(name) {
+    const v = G.viewer, p = curPhoto();
+    if (!v || !p) return;
+    if (!editOn()) { lockedToast(); return; }
+    const nm = String(name || '').trim().slice(0, 20);
+    try {
+      if (on()) await postJson(metaUrl(v.trip.id), { key: p.key, uploader: nm });
+      p.uploader = nm;
+      closeSheets(); drawViewer(0); repaint();
+      toast(nm ? ('등록자를 「' + nm + '」로 바꿨습니다') : '등록자를 지웠습니다', { ms: 2200 });
+    } catch (e) { toast('등록자를 바꾸지 못했습니다: ' + e.message, { ms: 3600 }); }
+  }
 
   /* 댓글 시트 — 목록 + 이름(최근 이름 유지·아빠/엄마/선우/은우 칩) + 입력 */
   function openComments() {
@@ -1331,7 +1629,8 @@
   /* ---------------- events ---------------- */
   const GAL_ACTS = ['gal:pick', 'gal:view', 'gal:del', 'gal:close', 'gal:prev', 'gal:next', 'gal:share',
     'gal:comments', 'gal:cclose', 'gal:cwho', 'gal:csend', 'gal:cdel', 'gal:place', 'gal:psave', 'gal:pset', 'gal:pclear',
-    'gal:rename', 'gal:rclose', 'gal:rsave', 'gal:rmplace', 'gal:addplace', 'gal:addsave', 'gal:addset', 'gal:solo', 'gal:toggle'];
+    'gal:rename', 'gal:rclose', 'gal:rsave', 'gal:rmplace', 'gal:addplace', 'gal:addsave', 'gal:addset', 'gal:solo', 'gal:toggle',
+    'gal:who', 'gal:mywho', 'gal:whopickset', 'gal:whopickclose', 'gal:whoedit', 'gal:whoset', 'gal:push'];
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
@@ -1341,7 +1640,7 @@
     if (GAL_ACTS.indexOf(a) < 0) return;
     e.preventDefault(); e.stopPropagation();
     const t = trip();
-    if (a === 'gal:pick') { const f = document.getElementById('galFile'); if (f) f.click(); }
+    if (a === 'gal:pick') { pickFiles(); }
     else if (a === 'gal:view') { if (t) openViewer(t, el.dataset.id); }
     else if (a === 'gal:del') { if (t) delPhoto(t, el.dataset.id); }
     else if (a === 'gal:close') { closeViewer(); }
@@ -1354,9 +1653,31 @@
       const inp = document.querySelector('#layer .viewer .csheet .csauthor');
       const who = el.dataset.who || '';
       if (inp) inp.value = who;
-      setAuthorName(who);
+      setAuthorName(who); paintMyName();
       Array.prototype.forEach.call(document.querySelectorAll('#layer .viewer .csheet .cchip'), b => b.classList.toggle('on', b === el));
     }
+    else if (a === 'gal:who') {
+      /* 등록자 칩 — 누르면 그 사람 사진만, 한 번 더 누르면 전체 */
+      const who = el.dataset.who || '';
+      G.who = (G.who === who) ? '' : who;
+      /* 필터를 걸면 그 사람 사진이 바로 보이게 모든 패널을 펼칩니다 */
+      if (G.who && t) { const st = uiState(t); st.mode = 'all'; st.solo = ''; st.closed = {}; }
+      repaint();
+    }
+    else if (a === 'gal:mywho') { openWhoPick(null); }
+    else if (a === 'gal:whopickset') {
+      const who = el.dataset.who || '';
+      if (who) setAuthorName(who);
+      paintMyName();
+      const cb = G.pickAfter; G.pickAfter = null;
+      closeWhoPick();
+      /* 탭 안에서 고른 경우 — 같은 탭에서 바로 파일 선택 창을 엽니다(사용자 제스처 유지) */
+      if (cb) cb();
+    }
+    else if (a === 'gal:whopickclose') { G.pickAfter = null; closeWhoPick(); }
+    else if (a === 'gal:whoedit') { openWhoEdit(); }
+    else if (a === 'gal:whoset') { saveUploader(el.dataset.who || ''); }
+    else if (a === 'gal:push') { togglePush(); }
     else if (a === 'gal:csend') { sendComment(); }
     else if (a === 'gal:cdel') { delComment(el.dataset.id); }
     else if (a === 'gal:place') { openPlace(); }

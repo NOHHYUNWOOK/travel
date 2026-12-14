@@ -16,6 +16,18 @@
  *            body { key, place, lat, lng } | { keys:[...], place, lat, lng } | { oldPlace, newPlace }
  *   POST   /comment?trip=<tripId>                → body { key, author, text } → { ok:true, comments:[...] }
  *   DELETE /comment?trip=<tripId>&key=<photoKey>&id=<commentId>  (관리자 전용)
+ *   POST   /meta?trip=<tripId>  body { key|keys, uploader }  → 사진 등록자(아빠·엄마·선우·은우) 지정·변경 (관리자 전용)
+ *   GET    /push/vapid-key                        → { ok:true, key:<VAPID 공개키(base64url)> }  (토큰 없이)
+ *   POST   /push/subscribe                        → body { subscription, member, deviceId } 알림 구독 저장
+ *   POST   /push/notify                           → body { tripId, tripTitle, uploader, count, excludeEndpoint, url }
+ *            → push-subs/ 에 저장된 가족 기기로 Web Push 1회 발송 (만료 404·410 은 자동 삭제)
+ *   POST   /push/encrypt-test                      → (관리자) RFC 8291 암호화·VAPID 서명 결과를 그대로 돌려줌(검사용)
+ *
+ *   · 사진 등록자는 올릴 때 쿼리 uploader 로도 오고(사진마다 R2 customMetadata.uploader),
+ *     meta/<tripId>.json 의 uploaders:{ [photoKey]: 이름 } 에도 남습니다. 목록의 uploader 는 meta 우선.
+ *   · Web Push 는 외부 패키지 없이 Web Crypto 만으로 RFC 8291(aes128gcm) + VAPID(ES256) 를 만듭니다.
+ *     시크릿 VAPID_PUBLIC_KEY(base64url, 65바이트) · VAPID_PRIVATE_KEY(base64url, 32바이트) · VAPID_SUBJECT.
+ *     가족 링크(/family/<key>/push/...)·공유 링크(/share/<id>/push/...)에서도 구독·발송할 수 있습니다.
  *
  *   · 사진별 장소·댓글은 여행별 메타 파일 meta/<tripId>.json 에 모읍니다.
  *     { places: { [photoKey]: { place, lat, lng } }, comments: { [photoKey]: [{ id, author, text, createdAt }] } }
@@ -89,7 +101,13 @@ function typeOf(rawType, name) {
 }
 const COMMENT_MAX = 500;
 const AUTHOR_MAX = 20;
+const UPLOADER_MAX = 20;
 const PLACE_MAX = 60;
+
+/* 📷 사진·영상 등록자 — 제어문자 제거·공백 정리, 최대 20자 (아빠·엄마·선우·은우 등) */
+function cleanUploader(v) {
+  return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, UPLOADER_MAX);
+}
 
 /* 장소 이름 — 제어문자·앞뒤 공백 정리, 길이 제한 */
 function cleanPlace(v) {
@@ -117,9 +135,9 @@ function commentOut(c) {
 function newCommentId() {
   return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
-/* meta 파일 모양을 항상 { places:{}, comments:{}, customPlaces:[] } 로 맞춥니다 */
+/* meta 파일 모양을 항상 { places:{}, comments:{}, customPlaces:[], uploaders:{} } 로 맞춥니다 */
 function normMeta(raw) {
-  const out = { v: 1, places: {}, comments: {}, customPlaces: [] };
+  const out = { v: 1, places: {}, comments: {}, customPlaces: [], uploaders: {} };
   if (!raw || typeof raw !== 'object') return out;
   if (raw.places && typeof raw.places === 'object') {
     for (const k of Object.keys(raw.places).slice(0, 5000)) {
@@ -145,6 +163,14 @@ function normMeta(raw) {
       const list = Array.isArray(raw.comments[k]) ? raw.comments[k] : [];
       const cs = list.slice(-500).map(commentOut).filter(Boolean);
       if (cs.length) out.comments[k] = cs;
+    }
+  }
+  /* 📷 사진별 등록자 이름 — meta 가 있으면 사진의 customMetadata 보다 우선합니다.
+     빈 문자열("")은 「등록자 지움」을 뜻하므로 그대로 남깁니다. */
+  if (raw.uploaders && typeof raw.uploaders === 'object') {
+    for (const k of Object.keys(raw.uploaders).slice(0, 5000)) {
+      const n = cleanUploader(raw.uploaders[k]);
+      if (n || raw.uploaders[k] === '') out.uploaders[k] = n;
     }
   }
   return out;
@@ -244,6 +270,122 @@ function strList(v, max, len) {
   return out;
 }
 
+/* ============================================================================
+   📷 Web Push — RFC 8291(aes128gcm) + VAPID(ES256) 를 Web Crypto 만으로
+   · 외부 npm 패키지를 쓰지 않습니다(Worker 번들 없이 단일 파일 배포).
+   · VAPID_PUBLIC_KEY  : base64url, 비압축 P-256 점 65바이트(0x04||X||Y)
+   · VAPID_PRIVATE_KEY : base64url, 개인키 d 32바이트
+   · VAPID_SUBJECT     : mailto:nohhw@naver.com (없으면 기본값)
+   ============================================================================ */
+const PUSH_SUB_PREFIX = 'push-subs/';
+const PUSH_TTL = 86400;
+
+/* base64url ↔ 바이트 */
+const PB = {
+  enc(buf) {
+    const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    let s = '';
+    for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  },
+  dec(str) {
+    try {
+      const s = String(str || '').replace(/-/g, '+').replace(/_/g, '/').replace(/\s+/g, '');
+      const pad = s.length % 4 ? '='.repeat(4 - (s.length % 4)) : '';
+      const bin = atob(s + pad);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    } catch (e) { return new Uint8Array(0); }
+  },
+};
+function catBytes() {
+  let n = 0;
+  for (let i = 0; i < arguments.length; i++) n += arguments[i].length;
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (let i = 0; i < arguments.length; i++) { out.set(arguments[i], o); o += arguments[i].length; }
+  return out;
+}
+async function hkdfExtract(salt, ikm) {
+  const key = await crypto.subtle.importKey('raw', salt, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, ikm));
+}
+async function hkdfExpand(prk, info, len) {
+  const key = await crypto.subtle.importKey('raw', prk, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  let out = new Uint8Array(0), block = new Uint8Array(0), i = 1;
+  while (out.length < len) {
+    block = new Uint8Array(await crypto.subtle.sign('HMAC', key, catBytes(block, info, new Uint8Array([i]))));
+    out = catBytes(out, block);
+    i++;
+    if (i > 8) break;
+  }
+  return out.slice(0, len);
+}
+/* VAPID P-256 키 쌍 불러오기 */
+async function vapidKeysOf(env) {
+  const pub = PB.dec(env && env.VAPID_PUBLIC_KEY);
+  const d = PB.dec(env && env.VAPID_PRIVATE_KEY);
+  if (pub.length !== 65 || pub[0] !== 4 || d.length !== 32) return null;
+  const jwk = { kty: 'EC', crv: 'P-256', d: PB.enc(d), x: PB.enc(pub.slice(1, 33)), y: PB.enc(pub.slice(33, 65)), ext: true };
+  const priv = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  return { priv: priv, pub: pub, publicB64: PB.enc(pub) };
+}
+/* Authorization: vapid t=<JWT>, k=<공개키> — aud(푸시 서비스 origin)별로 한 번만 서명 */
+async function vapidAuthOf(keys, endpoint, subject, cache) {
+  const aud = new URL(endpoint).origin;
+  if (cache && cache[aud]) return cache[aud];
+  const enc = new TextEncoder();
+  const head = PB.enc(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
+  const body = PB.enc(enc.encode(JSON.stringify({ aud: aud, exp: exp, sub: subject })));
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keys.priv, enc.encode(head + '.' + body));
+  const out = 'vapid t=' + head + '.' + body + '.' + PB.enc(sig) + ', k=' + keys.publicB64;
+  if (cache) cache[aud] = out;
+  return out;
+}
+/* RFC 8291 aes128gcm — 구독(subscription)의 p256dh·auth 로 암호화한 본문과 헤더 값 */
+async function encryptPush(subscription, plaintext) {
+  const keys = (subscription && subscription.keys) || {};
+  const uaPub = PB.dec(keys.p256dh);
+  const auth = PB.dec(keys.auth);
+  if (uaPub.length !== 65 || uaPub[0] !== 4) throw new Error('p256dh 가 올바르지 않습니다');
+  if (auth.length !== 16) throw new Error('auth 가 올바르지 않습니다');
+  const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, eph.privateKey, 256));
+  /* ① IKM — PRK_key = HMAC(auth_secret, ecdh_secret), info = "WebPush: info\0"||ua_public||as_public */
+  const prkKey = await hkdfExtract(auth, ecdh);
+  const info = catBytes(new TextEncoder().encode('WebPush: info'), new Uint8Array([0]), uaPub, asPub);
+  const ikm = await hkdfExpand(prkKey, info, 32);
+  /* ② 본문 키 — salt 는 매번 새로 */
+  const salt = chromeSalt();
+  const prk = await hkdfExtract(salt, ikm);
+  const cek = await hkdfExpand(prk, catBytes(new TextEncoder().encode('Content-Encoding: aes128gcm'), new Uint8Array([0])), 16);
+  const nonce = await hkdfExpand(prk, catBytes(new TextEncoder().encode('Content-Encoding: nonce'), new Uint8Array([0])), 12);
+  /* ③ 마지막 레코드 표시 0x02 를 붙여 AES-128-GCM */
+  const pt = new TextEncoder().encode(String(plaintext));
+  const rec = new Uint8Array(pt.length + 1);
+  rec.set(pt, 0); rec[pt.length] = 2;
+  const ck = await crypto.subtle.importKey('raw', cek, { name: 'AES-GCM' }, false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, tagLength: 128 }, ck, rec));
+  /* ④ 헤더 — salt(16) || rs(4) || idlen(1=65) || as_public(65) || 암호문 */
+  const rs = 4096;
+  const head = new Uint8Array(16 + 4 + 1 + 65);
+  head.set(salt, 0);
+  new DataView(head.buffer).setUint32(16, rs);
+  head[20] = 65;
+  head.set(asPub, 21);
+  return { body: catBytes(head, ct), salt: salt, asPublic: asPub, ciphertext: ct, cek: cek, nonce: nonce };
+}
+function chromeSalt() { return crypto.getRandomValues(new Uint8Array(16)); }
+function pushIdOf(endpoint) {
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(endpoint))).then(buf => {
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -266,7 +408,7 @@ export default {
     const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim() || url.searchParams.get('token') || '';
     const authed = !env.UPLOAD_TOKEN || token === env.UPLOAD_TOKEN;
 
-    if (path === '/health') return json({ ok: true, bucket: !!(env.BUCKET), auth: !!env.UPLOAD_TOKEN, share: true, family: true, meta: true, multipart: true });
+    if (path === '/health') return json({ ok: true, bucket: !!(env.BUCKET), auth: !!env.UPLOAD_TOKEN, share: true, family: true, meta: true, multipart: true, uploader: true, push: !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) });
 
     const safeName = (n) => String(n || '').replace(/[\\/:*?"<>|#%]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || ('file-' + Date.now());
     const safeTrip = (n) => String(n || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'default';
@@ -291,6 +433,8 @@ export default {
             lat: lat,
             lng: lng,
             takenAt: String(cm.takenAt || '').slice(0, 32),
+            /* 📷 올린 사람 (올릴 때 customMetadata 에 함께 저장) */
+            uploader: cleanUploader(cm.uploader),
           });
         }
         cursor = res.truncated ? res.cursor : undefined;
@@ -328,6 +472,9 @@ export default {
           if (ov.lat != null) out.lat = ov.lat;
           if (ov.lng != null) out.lng = ov.lng;
         }
+        /* 📷 등록자 — meta 에서 나중에 지정·바꾼 이름이 있으면 그 이름, 없으면 올릴 때 저장한 이름 */
+        out.uploader = Object.prototype.hasOwnProperty.call(m.uploaders, it.key)
+          ? m.uploaders[it.key] : cleanUploader(it.uploader || '');
         out.comments = Array.isArray(cs) ? cs : [];
         return out;
       });
@@ -370,6 +517,20 @@ export default {
        body  { key|keys, place, lat, lng } | { oldPlace, newPlace } | { addPlace } | { removePlace, keys? } */
     const setPlaces = async (trip, body) => {
       const meta = await readMeta(trip);
+
+      /* 📷 사진 등록자 이름 지정·변경 — body { key|keys, uploader } (uploader 가 빈 문자열이면 지움) */
+      if (body.uploader !== undefined) {
+        const name = cleanUploader(body.uploader);
+        const ukeys = [];
+        const addU = k => { if (typeof k === 'string' && keyInTrip(k, trip) && ukeys.indexOf(k) < 0) ukeys.push(k); };
+        if (Array.isArray(body.keys)) body.keys.slice(0, 2000).forEach(addU);
+        if (typeof body.key === 'string') addU(body.key);
+        if (!ukeys.length) return { err: '바꿀 사진 key 가 없습니다', status: 400 };
+        for (const k of ukeys) meta.uploaders[k] = name;
+        const uw = await writeMeta(trip, meta);
+        if (uw.err) return { err: uw.err, status: uw.status };
+        return { ok: true, keys: ukeys, uploader: name, customPlaces: meta.customPlaces };
+      }
 
       /* ① 사진이 없어도 장소 패널을 미리 만들기 */
       if (body.addPlace !== undefined) {
@@ -434,12 +595,27 @@ export default {
       const lat = numIn(url.searchParams.get('lat'), -90, 90);
       const lng = numIn(url.searchParams.get('lng'), -180, 180);
       const takenAt = String(url.searchParams.get('takenAt') || '').trim().slice(0, 32);
+      const uploader = cleanUploader(url.searchParams.get('uploader'));
       const cm = { name: name };
       if (place) cm.place = place;
       if (lat != null) cm.lat = String(lat);
       if (lng != null) cm.lng = String(lng);
       if (takenAt) cm.takenAt = takenAt;
-      return { cm: cm, place: place, lat: lat, lng: lng, takenAt: takenAt };
+      if (uploader) cm.uploader = uploader;
+      return { cm: cm, place: place, lat: lat, lng: lng, takenAt: takenAt, uploader: uploader };
+    };
+    /* 📷 등록자 이름을 meta/<trip>.json 의 uploaders 에도 남깁니다(빈 이름이면 지움).
+       올리기 자체를 막지 않도록 실패는 무시합니다 — 사진에는 customMetadata.uploader 가 이미 들어 있습니다. */
+    const saveUploaders = async (trip, keys, name) => {
+      try {
+        if (!keys.length) return;
+        const meta = await readMeta(trip);
+        for (const k of keys) {
+          if (!keyInTrip(k, trip)) continue;
+          if (name) meta.uploaders[k] = cleanUploader(name); else delete meta.uploaders[k];
+        }
+        await writeMeta(trip, meta);
+      } catch (e) { }
     };
     const newKey = (trip, name) => `trips/${trip}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${name}`;
 
@@ -457,7 +633,8 @@ export default {
         httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000' },
         customMetadata: m.cm,
       });
-      return { key: key, name: name, size: (obj && obj.size) || len || 0, type: type, place: m.place, lat: m.lat, lng: m.lng, takenAt: m.takenAt };
+      if (m.uploader) await saveUploaders(trip, [key], m.uploader);
+      return { key: key, name: name, size: (obj && obj.size) || len || 0, type: type, place: m.place, lat: m.lat, lng: m.lng, takenAt: m.takenAt, uploader: m.uploader };
     };
 
     /* ===== 🎬 큰 동영상 — R2 멀티파트 업로드 (init → part × N → complete) ===== */
@@ -471,7 +648,7 @@ export default {
         httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000' },
         customMetadata: m.cm,
       });
-      return { ok: true, key: key, uploadId: mp.uploadId, name: name, type: type, chunk: MP_CHUNK };
+      return { ok: true, key: key, uploadId: mp.uploadId, name: name, type: type, chunk: MP_CHUNK, uploader: m.uploader };
     };
     const mpPart = async (key, uploadId, partNumber, request) => {
       if (!key || !uploadId) return { err: 'key·uploadId 가 없습니다', status: 400 };
@@ -494,10 +671,15 @@ export default {
       const mp = env.BUCKET.resumeMultipartUpload(key, uploadId);
       const obj = await mp.complete(parts);
       const name = String(key.split('/').pop() || '').replace(/^\d+-[a-z0-9]{4}-/, '');
+      /* 📷 멀티파트로 올린 사진·영상의 등록자 — complete body 의 uploader */
+      const uploader = cleanUploader(body && body.uploader);
+      const tripId = String(key.split('/')[1] || '');
+      if (uploader && tripId) await saveUploaders(tripId, [key], uploader);
       return {
         ok: true, key: (obj && obj.key) || key, name: name,
         size: (obj && obj.size) || 0,
         type: (obj && obj.httpMetadata && obj.httpMetadata.contentType) || '',
+        uploader: uploader,
       };
     };
 
@@ -545,6 +727,174 @@ export default {
     };
 
     try {
+      /* ============================================================
+         📷 Web Push — 구독 저장 · 알림 발송 (앱·가족 링크·공유 링크)
+         ============================================================ */
+      const pushEndpointOk = (endpoint) => {
+        let u = null;
+        try { u = new URL(String(endpoint || '')); } catch (e) { return false; }
+        if (u.protocol !== 'https:') return false;
+        const h = u.hostname.toLowerCase();
+        return /(\.googleapis\.com|\.push\.services\.mozilla\.com|\.push\.apple\.com|\.notify\.windows\.com|\.wns\.windows\.com|\.mozaws\.net)$/.test(h);
+      };
+      /* 그 링크(가족·공유)의 범위 — 없으면 null(404). 관리자면 scope '' */
+      const pushScopeOf = async (kind, id) => {
+        if (kind === 'family') {
+          const rec = await readFamily(id);
+          if (!rec) return null;
+          const t = (rec.trips || [])[0];
+          return { scope: 'family:' + id, label: t ? String(t.title || '') : '' };
+        }
+        if (kind === 'share') {
+          const rec = await readShare(id);
+          if (!rec) return null;
+          const t = rec.trip || {};
+          return { scope: 'share:' + id, label: String(t.title || '') };
+        }
+        return { scope: '', label: '' };
+      };
+      const listPushSubs = async () => {
+        const out = [];
+        let cursor;
+        do {
+          const res = await env.BUCKET.list({ prefix: PUSH_SUB_PREFIX, cursor, limit: 100 });
+          for (const o of res.objects) {
+            if (!o.key.endsWith('.json')) continue;
+            try {
+              const obj = await env.BUCKET.get(o.key);
+              if (!obj) continue;
+              const rec = JSON.parse(await obj.text());
+              if (rec && rec.endpoint && rec.keys) out.push(rec);
+            } catch (e) { }
+          }
+          cursor = res.truncated ? res.cursor : undefined;
+        } while (cursor);
+        return out.slice(0, 200);
+      };
+      /* 구독 하나로 알림 한 건 발송 — 404·410 은 만료된 구독이라 지웁니다 */
+      const sendPushOne = async (keys, rec, payloadText, authCache) => {
+        const enc = await encryptPush(rec, payloadText);
+        const subject = env.VAPID_SUBJECT || 'mailto:nohhw@naver.com';
+        const r = await fetch(rec.endpoint, {
+          method: 'POST',
+          headers: {
+            'Authorization': await vapidAuthOf(keys, rec.endpoint, subject, authCache),
+            'Content-Encoding': 'aes128gcm',
+            'Content-Type': 'application/octet-stream',
+            'TTL': String(PUSH_TTL),
+            'Urgency': 'normal',
+          },
+          body: enc.body,
+        });
+        if (r.status === 404 || r.status === 410) {
+          await env.BUCKET.delete(PUSH_SUB_PREFIX + rec.id + '.json');
+          return 'gone';
+        }
+        return r.ok || r.status === 201 ? 'sent' : 'failed';
+      };
+      const doNotify = async (body, ctx) => {
+        const keys = await vapidKeysOf(env);
+        if (!keys) return { err: '알림 키(VAPID)가 설정되지 않았습니다', status: 500 };
+        const b = body || {};
+        const count = Math.max(1, Math.min(200, Number(b.count) || 1));
+        const who = cleanUploader(b.uploader);
+        const tripTitle = String(b.tripTitle || '').slice(0, 80);
+        const tripId = safeTrip(b.tripId);
+        let u = String(b.url || '').slice(0, 400);
+        if (u && !/^https?:\/\//i.test(u)) u = '';
+        const title = '📷 새 사진이 올라왔어요';
+        const msg = (who ? who + ' 님이 ' : '') + (count > 1 ? count + '장을 ' : '1장을 ') +
+          '올렸습니다' + (tripTitle ? ' · ' + tripTitle : '');
+        const payloadText = JSON.stringify({ title: title, body: msg, tripId: tripId, count: count, url: u });
+        const exclude = String(b.excludeEndpoint || '');
+        const subs = await listPushSubs();
+        const authCache = {};
+        let sent = 0, gone = 0, failed = 0, skipped = 0;
+        for (const rec of subs) {
+          if (exclude && rec.endpoint === exclude) { skipped++; continue; }
+          if (ctx.scope && rec.scope && rec.scope !== ctx.scope) { skipped++; continue; }
+          try {
+            const r = await sendPushOne(keys, rec, payloadText, authCache);
+            if (r === 'sent') sent++; else if (r === 'gone') gone++; else failed++;
+          } catch (e) { failed++; }
+        }
+        return { ok: true, sent: sent, gone: gone, failed: failed, skipped: skipped, total: subs.length };
+      };
+
+      const mPush = path.match(/^(?:\/(family|share)\/([A-Za-z0-9_-]{16,64}))?\/push\/(vapid-key|subscribe|notify|encrypt-test)$/);
+      if (mPush) {
+        if (!env.BUCKET) return json({ ok: false, error: 'R2 바인딩(BUCKET)이 없습니다' }, 500);
+        const group = mPush[1], gid = mPush[2], act = mPush[3];
+        const ctx = await pushScopeOf(group, gid);
+        if (!ctx) return json({ ok: false, error: group === 'family' ? '가족 공유가 종료되었거나 없는 링크입니다' : '공유가 종료되었거나 없는 링크입니다' }, 404);
+        const keys = await vapidKeysOf(env);
+        if (act === 'vapid-key') {
+          if (!keys) return json({ ok: false, error: '알림 키(VAPID)가 설정되지 않았습니다' }, 500);
+          return json({ ok: true, key: keys.publicB64 });
+        }
+        /* 구독·발송은 그 링크를 가진 사람(가족·공유) 또는 관리자만 */
+        if (!group && !authed) return json({ ok: false, error: 'unauthorized' }, 401);
+        if (act === 'encrypt-test' && group) return json({ ok: false, error: 'not found' }, 404);
+        if (!keys) return json({ ok: false, error: '알림 키(VAPID)가 설정되지 않았습니다' }, 500);
+
+        if (act === 'subscribe' && request.method === 'POST') {
+          const b = await readBody(request);
+          const sub = (b && b.subscription) || b || {};
+          const endpoint = String(sub.endpoint || '');
+          const pk = sub.keys || (b && b.keys) || {};
+          if (!pushEndpointOk(endpoint)) return json({ ok: false, error: '구독 주소(endpoint)가 올바르지 않습니다' }, 400);
+          const p256 = PB.dec(pk.p256dh), au = PB.dec(pk.auth);
+          if (p256.length !== 65 || p256[0] !== 4) return json({ ok: false, error: 'p256dh 가 올바르지 않습니다' }, 400);
+          if (au.length !== 16) return json({ ok: false, error: 'auth 가 올바르지 않습니다' }, 400);
+          const id = await pushIdOf(endpoint);
+          const rec = {
+            v: 1, id: id, endpoint: endpoint,
+            keys: { p256dh: PB.enc(p256), auth: PB.enc(au) },
+            member: cleanUploader(b && b.member),
+            deviceId: String((b && b.deviceId) || '').slice(0, 64),
+            scope: ctx.scope,
+            createdAt: Date.now(), updatedAt: Date.now(),
+          };
+          await env.BUCKET.put(PUSH_SUB_PREFIX + id + '.json', JSON.stringify(rec), {
+            httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: 'no-store' },
+            customMetadata: { name: 'push-' + id.slice(0, 12) + '.json' },
+          });
+          return json({ ok: true, id: id, scope: ctx.scope, member: rec.member });
+        }
+
+        if (act === 'notify' && request.method === 'POST') {
+          if (!group && !authed) return json({ ok: false, error: 'unauthorized' }, 401);
+          const b = await readBody(request);
+          if (!b) return json({ ok: false, error: 'bad body' }, 400);
+          const r = await doNotify(b, ctx);
+          if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
+          return json(r);
+        }
+
+        if (act === 'encrypt-test' && request.method === 'POST') {
+          const b = await readBody(request);
+          const sub = (b && b.subscription) || {};
+          const endpoint = String(sub.endpoint || 'https://fcm.googleapis.com/fcm/send/test');
+          if (!pushEndpointOk(endpoint)) return json({ ok: false, error: 'endpoint 가 올바르지 않습니다' }, 400);
+          const text = String((b && b.text) || 'test');
+          try {
+            const enc = await encryptPush(sub, text);
+            const subject = env.VAPID_SUBJECT || 'mailto:nohhw@naver.com';
+            return json({
+              ok: true,
+              body: PB.enc(enc.body),
+              authorization: await vapidAuthOf(keys, endpoint, subject, {}),
+              salt: PB.enc(enc.salt),
+              asPublic: PB.enc(enc.asPublic),
+              publicKey: keys.publicB64,
+            });
+          } catch (e) {
+            return json({ ok: false, error: '구독 키가 올바르지 않습니다: ' + String((e && e.message) || e) }, 400);
+          }
+        }
+        return json({ ok: false, error: 'not found' }, 404);
+      }
+
       /* ============================================================
          가족 공유 — shareId 로만 (토큰 없이)
          ============================================================ */
@@ -966,7 +1316,7 @@ export default {
         if (!body) return json({ ok: false, error: 'bad body' }, 400);
         const r = await setPlaces(trip, body);
         if (r.err) return json({ ok: false, error: r.err }, r.status || 400);
-        return json({ ok: true, keys: r.keys, place: r.place, customPlaces: r.customPlaces || [] });
+        return json({ ok: true, keys: r.keys, place: r.place, uploader: r.uploader, customPlaces: r.customPlaces || [] });
       }
 
       /* --- 댓글 (관리자) --- */
