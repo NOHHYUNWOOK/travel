@@ -1633,6 +1633,52 @@ function diffSpan(d) {
   const cls = d == null ? 'zero' : d > 0 ? 'red' : d < 0 ? 'blue' : 'zero';
   return '<span class="money ' + cls + '">' + fmtDiff(d) + '</span>';
 }
+/* 💰 정산 — 한 날짜(날짜 패널)의 예산 합계·집행 합계·차액.
+   그 날짜에 붙은 항목만 세고, 결제건(spendOnly)도 집행 쪽에 그대로 더합니다.
+   차액은 표의 항목 줄·맨 아래 총합과 같은 셈(집행 − 예산)입니다. */
+function daySums(t, date) {
+  let b = 0, s = 0, hasB = false, hasS = false, n = 0;
+  (t.items || []).forEach(it => {
+    if (it.date !== date) return;
+    n++;
+    const bv = moneyVal(it.budget), sv = moneyVal(it.spend);
+    if (bv != null) { b += bv; hasB = true; }
+    if (sv != null) { s += sv; hasS = true; }
+  });
+  return { n: n, b: b, s: s, hasB: hasB, hasS: hasS, d: (hasB || hasS) ? s - b : null };
+}
+/* 소계 한 벌 — 글자(모바일 줄)와 칸(PC 표)에서 같은 값을 씁니다 */
+function daySumCells(t, date) {
+  const v = daySums(t, date);
+  return { b: v.hasB ? fmtWon(v.b) : '–', s: v.hasS ? fmtWon(v.s) : '–', d: diffSpan(v.d) };
+}
+/* 소계 줄 안쪽 글자 — 모바일 날짜 패널 맨 아래(예산 · 집행 · 차액) */
+function daySumInner(v) {
+  return '<span class="lb">합계</span>' +
+    '<span class="v"><em>예산</em><b>' + v.b + '</b></span>' +
+    '<span class="v"><em>집행</em><b>' + v.s + '</b></span>' +
+    '<span class="v d"><em>차액</em>' + v.d + '</span>';
+}
+function daySumBox(t, date) {
+  return '<div class="mdsum" data-daysum="' + date + '">' + daySumInner(daySumCells(t, date)) + '</div>';
+}
+/* 체크·금액이 바뀌었을 때 다시 그리지 않고 소계 글자만 새로 칠합니다 */
+function paintDaySums() {
+  const t = currentTrip(); if (!t) return;
+  Array.prototype.forEach.call(document.querySelectorAll('[data-daysum]'), el => {
+    const date = el.dataset.daysum;
+    if (!date) return;
+    const v = daySumCells(t, date);
+    if (el.tagName === 'TR') {
+      const b = el.querySelector('.dsb'), s = el.querySelector('.dss'), d = el.querySelector('.dsd');
+      if (b) b.innerHTML = v.b;
+      if (s) s.innerHTML = v.s;
+      if (d) d.innerHTML = v.d;
+      return;
+    }
+    el.innerHTML = daySumInner(v);
+  });
+}
 
 function tableHtml(t, variantIn) {
   const readOnly = variantIn === 'ref' || shareMode();
@@ -1664,13 +1710,16 @@ function tableHtml(t, variantIn) {
       if (!s.items.length) rows.push({ slot: s.slot, item: null });
       else s.items.forEach(it => rows.push({ slot: s.slot, item: it }));
     });
+    /* 💰 정산 — 날짜 묶음의 마지막 줄 아래에 그 날 소계 행을 하나 둡니다(날짜 칸 rowspan 에 함께 묶음) */
+    const daySumOn = variant === 'settle' && rows.some(r => r.item);
+    const dspan = rows.length + (daySumOn ? 1 : 0);
     rows.forEach((r, idx) => {
       /* 잠금을 풀었을 때는 일정·주차 행 아무 데나 눌러 그 항목 편집 창이 열립니다 —
          안쪽의 주차요금 입력·주차장 이름·📍 지도 링크 클릭은 그대로 통과시킵니다(클릭 처리부에서 걸러 냄) */
       const rowTap = r.item && !readOnly && editOn && (variant === 'schedule' || variant === 'park' || variant === 'packing' || variant === 'settle');
       h += '<tr' + (r.item ? ' data-id="' + r.item.id + '"' : '') + (rowTap ? ' data-act="item:edit"' : '') + (idx === 0 ? ' class="daytop"' : '') + '>';
       if (selCol) h += '<td class="c-sel">' + (r.item ? settleCkHtml(t, r.item) : '') + '</td>';
-      if (idx === 0) h += '<td class="datecell"' + (variant === 'settle' ? ' id="settleDay-' + g.date + '"' : '') + ' rowspan="' + rows.length + '">' + dNum(g.date) + '<span class="dw">(' + dDayName(g.date) + ')</span></td>';
+      if (idx === 0) h += '<td class="datecell"' + (variant === 'settle' ? ' id="settleDay-' + g.date + '"' : '') + ' rowspan="' + dspan + '">' + dNum(g.date) + '<span class="dw">(' + dDayName(g.date) + ')</span></td>';
       if (idx === 0 || rows[idx - 1].slot !== r.slot) h += '<td class="slotcell" rowspan="' + spans[r.slot] + '">' + r.slot + '</td>';
       if (!r.item) {
         const canAdd = !readOnly && editOn && variant === 'schedule';   /* 항목 추가는 일정 탭에서만 */
@@ -1718,6 +1767,16 @@ function tableHtml(t, variantIn) {
       }
       h += '</tr>';
     });
+    /* 💰 정산 — 그 날짜 묶음의 예산 합계·집행 합계·차액 줄 */
+    if (daySumOn) {
+      const v = daySumCells(t, g.date);
+      h += '<tr class="daysum" data-daysum="' + g.date + '">' +
+        (selCol ? '<td class="c-sel"></td>' : '') +
+        '<td class="daysum-lb" colspan="3">' + dNum(g.date) + ' 합계</td>' +
+        '<td class="c-money dsb">' + v.b + '</td>' +
+        '<td class="c-money dss">' + v.s + '</td>' +
+        '<td class="c-money dsd">' + v.d + '</td></tr>';
+    }
   });
   h += '</tbody>';
   if (variant === 'settle') {
@@ -1806,6 +1865,8 @@ function mobileDays(t, variantIn) {
           '<div class="mv' + (variant === 'memo' ? ' memo' : '') + '">' + mv + '</div></div>';
       });
     });
+    /* 💰 정산 — 그 날짜 패널 맨 아래에 이 날의 예산 합계·집행 합계·차액 */
+    if (variant === 'settle' && cnt > 0) h += daySumBox(t, g.date);
     return h + '</div>';
   }).join('<div class="mdaysep"></div>');
 }
@@ -2054,6 +2115,7 @@ function settleMemoText(it) {
 /* 체크 상자·상단 선택 합계 줄을 화면에 맞춰 다시 칠합니다(다시 그리지 않아 스크롤·입력이 그대로) */
 function paintSettleSel() {
   const t = currentTrip(); if (!t) return;
+  paintDaySums();   /* 날짜별 합계도 함께 맞춥니다 */
   const ids = settleSelIds(t);
   Array.prototype.forEach.call(document.querySelectorAll('[data-settleck]'), el => {
     const on = !!ids[el.dataset.settleck];

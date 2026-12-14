@@ -9,7 +9,10 @@
      누르면 그 자리로 스크롤됨 (모바일·PC 모두)
   5. 📝 로 적은 집행내역이 정산 줄에 보이고 저장(settleMemo)되며,
      일정 탭(it.memo)·가족 공유 스냅샷에는 나오지 않음
-  6. 콘솔 오류 0건
+  6. 각 날짜 패널(모바일 카드)·날짜 묶음(PC 표)의 **맨 아래**에 그 날의
+     **예산 합계·집행 합계·차액**이 있고, 잠금(🔒)·잠금해제(🔓) 모두에서 값이 맞음
+     (그 날짜 항목만 세고 결제건 포함, 체크·메모 저장·금액 수정 뒤에도 그대로)
+  7. 콘솔 오류 0건
 
     python3 tests/settle-features-test.py        # 모바일 390 · PC 1280
 """
@@ -133,6 +136,63 @@ def sel_summary(page):
     }""")
 
 
+def day_sums_dom(page):
+    """화면에 그려진 날짜별 소계 줄 — 날짜 · 글자 · 그 패널의 마지막 자식인지"""
+    return page.evaluate("""() => {
+      const out = [];
+      document.querySelectorAll('[data-daysum]').forEach(el => {
+        const host = el.parentElement;
+        out.push({
+          date: el.dataset.daysum,
+          tag: el.tagName,
+          text: (el.textContent || '').replace(/\\s+/g, ' ').trim(),
+          last: !!host && el === host.lastElementChild,
+        });
+      });
+      return out;
+    }""")
+
+
+def grid_structure(page):
+    """PC 표 — 줄마다 칸 수(rowspan·colspan 반영)와 날짜 묶음의 소계 줄 위치"""
+    return page.evaluate("""() => {
+      const tbl = document.querySelector('#view .grid');
+      if (!tbl) return null;
+      const total = Array.from(tbl.querySelectorAll('thead th')).reduce((n, th) => n + (th.colSpan || 1), 0);
+      const rows = Array.from(tbl.querySelectorAll('tbody tr'));
+      const occ = {};
+      const bad = [];
+      rows.forEach((tr, ri) => {
+        let c = 0;
+        Array.from(tr.cells).forEach(td => {
+          while (occ[c] > 0) { occ[c] -= 1; c += 1; }
+          const span = td.colSpan || 1, rs = td.rowSpan || 1;
+          if (rs > 1) for (let k = 0; k < span; k++) occ[c + k] = rs - 1;
+          c += span;
+        });
+        while (c < total && occ[c] > 0) { occ[c] -= 1; c += 1; }
+        if (c !== total) bad.push({ row: ri, reached: c, total: total, text: (tr.textContent || '').slice(0, 24) });
+      });
+      const groups = [];
+      let cur = null;
+      rows.forEach(tr => {
+        if (tr.classList.contains('daytop') || !cur) {
+          cur = { first: tr, rows: 0, lastIsSum: false, sum: null, sumDate: null, sumText: '' };
+          groups.push(cur);
+        }
+        if (tr.classList.contains('daysum')) {
+          cur.sum = tr; cur.sumDate = tr.dataset.daysum; cur.lastIsSum = true;
+          cur.sumText = (tr.textContent || '').replace(/\\s+/g, ' ').trim();
+        } else { cur.rows += 1; cur.lastIsSum = false; }
+      });
+      return { total: total, bad: bad, groups: groups.map(g => {
+        const dc = g.first.querySelector('td.datecell');
+        return { dateText: dc ? (dc.textContent || '').trim() : '', dateRowspan: dc ? dc.rowSpan : null,
+                 rows: g.rows, sum: !!g.sum, lastIsSum: g.lastIsSum, sumDate: g.sumDate, sumText: g.sumText };
+      }) };
+    }""")
+
+
 def scroll_info(page):
     return page.evaluate("""() => {
       const bar = document.getElementById('settleJumpBar');
@@ -183,6 +243,7 @@ def run_mobile(pw, out):
 
     # ① 잠금(🔒 편집) — 체크·메모 아이콘 없음, 바로가기 줄은 있음
     out["모바일 잠금 상태"] = settle_state(page)
+    out["모바일 잠금 · 날짜별 합계"] = day_sums_dom(page)
     page.screenshot(path=os.path.join(SHOTS, "settle-01-mobile-locked.png"))
 
     # ② 잠금 풀기 — 체크 상자·📝 아이콘 표시
@@ -190,6 +251,7 @@ def run_mobile(pw, out):
     page.wait_for_selector('[data-settleck]')
     page.wait_for_timeout(200)
     out["모바일 잠금해제"] = settle_state(page)
+    out["모바일 잠금해제 · 날짜별 합계"] = day_sums_dom(page)
     page.screenshot(path=os.path.join(SHOTS, "settle-02-mobile-edit.png"))
 
     # ③ 두 항목 체크 → 예산·집행·차액 합계 (체크해도 편집 창은 열리지 않음)
@@ -221,6 +283,8 @@ def run_mobile(pw, out):
     page.wait_for_timeout(200)
     out["모바일 전체 해제"] = sel_summary(page)
     out["모바일 전체 해제 버튼"] = settle_state(page)["allBtn"]
+    # 체크 상자를 골라도 날짜 소계는 그대로(합계는 체크와 상관없이 그 날 전체)
+    out["모바일 체크 후 날짜별 합계"] = day_sums_dom(page)
 
     # ⑤ 상단 고정 바로가기 — 스크롤해도 탭 줄 아래에 붙어 있음
     page.evaluate("window.scrollTo(0, 900)")
@@ -258,6 +322,7 @@ def run_mobile(pw, out):
       saved: (() => { try { const s = JSON.parse(localStorage.getItem('travel.state.v1') || '{}');
         const tr = (s.trips || [])[0] || {}; return (tr.items || []).map(i => i.settleMemo || '').filter(Boolean); } catch (e) { return ['ERR']; } })(),
     })""")
+    out["모바일 메모 후 날짜별 합계"] = day_sums_dom(page)
     page.screenshot(path=os.path.join(SHOTS, "settle-08-mobile-memo.png"))
 
     # 일정 탭에는 집행내역이 안 보이고, 원래 메모는 그대로
@@ -299,6 +364,7 @@ def run_mobile(pw, out):
     page.click(".tabs .lockbtn")
     page.wait_for_timeout(300)
     out["모바일 다시 잠금"] = settle_state(page)
+    out["모바일 다시 잠금 · 날짜별 합계"] = day_sums_dom(page)
     page.screenshot(path=os.path.join(SHOTS, "settle-10-mobile-relocked.png"))
 
     out["모바일 콘솔 오류"] = errors
@@ -324,6 +390,8 @@ def run_pc(pw, out):
 
     out["PC 잠금 상태"] = settle_state(page)
     out["PC 잠금 상태 · 체크 칸"] = page.evaluate("() => ({th: document.querySelectorAll('th.c-sel').length, td: document.querySelectorAll('td.c-sel').length})")
+    out["PC 잠금 · 날짜별 합계"] = day_sums_dom(page)
+    out["PC 잠금 · 표 구조"] = grid_structure(page)
     page.screenshot(path=os.path.join(SHOTS, "settle-11-pc-locked.png"))
 
     page.click(".tabs .lockbtn")
@@ -337,6 +405,20 @@ def run_pc(pw, out):
       footSpan: (document.querySelector('#view .grid tfoot td') || {colSpan: 0}).colSpan,
     })""")
     page.screenshot(path=os.path.join(SHOTS, "settle-12-pc-edit.png"))
+    out["PC 잠금해제 · 날짜별 합계"] = day_sums_dom(page)
+    out["PC 잠금해제 · 표 구조"] = grid_structure(page)
+
+    # 금액 칸을 고치면(칸이 바뀌면 표를 다시 그림) 그 날짜 소계도 바로 따라오는지
+    page.fill('[data-money="it1"][data-f="budget"]', "25000")
+    page.press('[data-money="it1"][data-f="budget"]', "Tab")
+    page.wait_for_timeout(450)
+    out["PC 금액 수정 후 날짜별 합계"] = day_sums_dom(page)
+    out["PC 금액 수정 후 표 구조"] = grid_structure(page)
+    page.screenshot(path=os.path.join(SHOTS, "settle-12b-pc-money-edit.png"))
+    page.fill('[data-money="it1"][data-f="budget"]', "20000")
+    page.press('[data-money="it1"][data-f="budget"]', "Tab")
+    page.wait_for_timeout(450)
+    out["PC 금액 되돌린 뒤 날짜별 합계"] = day_sums_dom(page)
 
     # 두 항목 체크 → 합계
     page.query_selector_all('#view .grid tbody tr td.c-sel .sck')[0].click()
@@ -383,6 +465,92 @@ def money(text):
     return int(digits) if digits else 0
 
 
+def won(n):
+    return "₩{:,}".format(int(n))
+
+
+def diff_won(n):
+    """앱의 fmtDiff 와 같은 글자 — 남으면 +, 넘으면 −(U+2212)"""
+    if n > 0:
+        return "+" + won(n)
+    if n < 0:
+        return "−" + won(-n)
+    return "₩0"
+
+
+def day_expected(overrides=None):
+    """날짜마다 그 날짜 항목만의 예산 합계·집행 합계(결제건 포함)"""
+    agg = {}
+    by_id = {i["id"]: i for i in ITEMS}
+    for it in ITEMS:
+        e = agg.setdefault(it["date"], {"b": 0, "s": 0})
+        if it.get("budget"):
+            e["b"] += int(it["budget"])
+        if it.get("spend"):
+            e["s"] += int(it["spend"])
+    for iid, field, val in (overrides or []):
+        it = by_id[iid]
+        agg[it["date"]][field] += val
+    return agg
+
+
+def day_dom_ok(rows, exp, check_last=False):
+    """모바일 카드 — 날짜마다 맨 아래 소계에 예산·집행·차액이 그대로 있는지"""
+    problems = []
+    seen = set()
+    for r in rows:
+        d = r["date"]
+        if not r["text"]:
+            problems.append(str(d) + " 소계 글자 없음")
+        if d not in exp:
+            problems.append("모르는 날짜 " + str(d))
+            continue
+        seen.add(d)
+        t = r["text"]
+        for w in (won(exp[d]["b"]), won(exp[d]["s"]), diff_won(exp[d]["s"] - exp[d]["b"])):
+            if w not in t:
+                problems.append(d + " 에 " + w + " 없음")
+        if "합계" not in t:
+            problems.append(d + " 「합계」 글자 없음")
+        if check_last and not r["last"]:
+            problems.append(d + " 소계가 패널 맨 아래가 아님")
+    for d in exp:
+        if d not in seen:
+            problems.append(d + " 소계 없음")
+    return problems
+
+
+def pc_days_ok(struct, exp):
+    """PC 표 — 날짜 묶음마다 마지막 줄이 그 날 소계 줄이고 값이 맞는지"""
+    if not struct:
+        return ["표 없음"]
+    problems = []
+    if struct["bad"]:
+        problems.append("칸 수가 안 맞는 줄: " + json.dumps(struct["bad"][:3], ensure_ascii=False))
+    got = set()
+    for g in struct["groups"]:
+        if not g["sum"] or not g["lastIsSum"]:
+            problems.append((g["dateText"] or "?") + " 묶음 — 소계 줄이 없거나 마지막이 아님")
+            continue
+        d = g["sumDate"]
+        got.add(d)
+        if d not in exp:
+            problems.append("모르는 날짜 " + str(d))
+            continue
+        t = g["sumText"]
+        for w in (won(exp[d]["b"]), won(exp[d]["s"]), diff_won(exp[d]["s"] - exp[d]["b"])):
+            if w not in t:
+                problems.append(d + " 에 " + w + " 없음")
+        if "합계" not in t:
+            problems.append(d + " 「합계」 글자 없음")
+        if g["dateRowspan"] != g["rows"] + 1:
+            problems.append(d + " 날짜 칸 rowspan " + str(g["dateRowspan"]) + " (항목줄 " + str(g["rows"]) + " + 소계 1)")
+    for d in exp:
+        if d not in got:
+            problems.append(d + " 소계 없음")
+    return problems
+
+
 def sum_ok(summary, expect_ids, items):
     by_id = {i["id"]: i for i in items}
     if sorted(summary["ids"]) != sorted(expect_ids):
@@ -407,6 +575,8 @@ def near_top(info):
 def main():
     proc = serve()
     out = {}
+    EXP = day_expected()
+    EXP_EDIT = day_expected([("it1", "b", 5000)])   # it1 예산 20,000 → 25,000
     try:
         with sync_playwright() as pw:
             run_mobile(pw, out)
@@ -449,6 +619,29 @@ def main():
         "PC 잠금해제 · 체크 칸·📝 아이콘": edit_p["cks"] == ITEM_COUNT and edit_p["memoBtns"] == ITEM_COUNT and
             out["PC 잠금해제 · 체크 칸"]["th"] == 1 and out["PC 잠금해제 · 체크 칸"]["footSpan"] == 5,
         "PC 2개 선택 합계": sum_ok(out["PC 2개 선택"], ["it1", "it2"], ITEMS),
+        "모바일 잠금 · 날짜 패널마다 맨 아래 예산·집행 합계":
+            not day_dom_ok(out["모바일 잠금 · 날짜별 합계"], EXP, True),
+        "모바일 잠금해제 · 날짜 패널마다 맨 아래 예산·집행 합계":
+            not day_dom_ok(out["모바일 잠금해제 · 날짜별 합계"], EXP, True),
+        "모바일 체크를 골라도 날짜 합계 그대로":
+            not day_dom_ok(out["모바일 체크 후 날짜별 합계"], EXP, True),
+        "모바일 메모 저장 뒤에도 날짜 합계 그대로":
+            not day_dom_ok(out["모바일 메모 후 날짜별 합계"], EXP, True),
+        "모바일 다시 잠가도 날짜 합계 보임":
+            not day_dom_ok(out["모바일 다시 잠금 · 날짜별 합계"], EXP, True),
+        "PC 잠금 · 날짜 묶음마다 마지막에 소계 줄":
+            not pc_days_ok(out["PC 잠금 · 표 구조"], EXP) and
+            not day_dom_ok(out["PC 잠금 · 날짜별 합계"], EXP) and
+            out["PC 잠금 · 표 구조"]["total"] == 7,
+        "PC 잠금해제 · 날짜 묶음마다 마지막에 소계 줄":
+            not pc_days_ok(out["PC 잠금해제 · 표 구조"], EXP) and
+            not day_dom_ok(out["PC 잠금해제 · 날짜별 합계"], EXP) and
+            out["PC 잠금해제 · 표 구조"]["total"] == 8,
+        "PC 금액을 고치면 그 날짜 소계도 바로 바뀜":
+            not pc_days_ok(out["PC 금액 수정 후 표 구조"], EXP_EDIT) and
+            not day_dom_ok(out["PC 금액 수정 후 날짜별 합계"], EXP_EDIT),
+        "PC 금액을 되돌리면 소계도 되돌아옴":
+            not day_dom_ok(out["PC 금액 되돌린 뒤 날짜별 합계"], EXP),
         "PC 스크롤해도 바로가기 줄이 탭 줄 아래에 붙음":
             out["PC 스크롤 후 바로가기"]["y"] > 300 and out["PC 스크롤 후 바로가기"]["barTop"] <= out["PC 스크롤 후 바로가기"]["tabBottom"] + 1,
         "PC 날짜 칩 → 12/15 패널": near_top(out["PC 12/15 이동"]),
