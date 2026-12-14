@@ -13,7 +13,7 @@
  5. 갤러리 UI — 위쪽 4명 카운트 바(한 줄) · 칩 토글 필터 · 썸네일 등록자 배지 · 뷰어 등록자
  6. 🔔 알림 켜기 → 권한 → 구독 등록 → 버튼 '알림 켜짐'
  7. 앱을 열면 앱 아이콘 배지·IndexedDB 미확인 개수 0, sw.js 는 fetch 핸들러를 등록하지 않음
- 8. index.html 이 sw.js 를 등록하고 ?v=20261214e 로 올렸는지
+ 8. index.html 이 sw.js 를 등록하고 ?v=20261214f 로 올렸는지
 
     python3 tests/gallery-uploader-push-test.py
 """
@@ -705,7 +705,7 @@ def static_checks(out):
         and "'unread'" in sw and "travel-gallery-new" in sw and "TRAVEL_NEW_PHOTOS" in sw
     c["sw.js — 알림 아이콘·클릭 시 창 focus/openWindow"] = "./icons/icon-192.png" in sw and "openWindow" in sw and "focus" in sw
     c["index.html — sw.js 등록"] = "serviceWorker.register('./sw.js')" in html
-    c["index.html — ?v=20261214e"] = html.count("?v=20261214e") == 3 and "?v=20261214d" not in html
+    c["index.html — ?v=20261214f"] = html.count("?v=20261214f") == 3 and "?v=20261214d" not in html
     c["gallery.js — 알림은 배치 끝에 1번만"] = "if (n) notifyNewPhotos" in gal and gal.count("notifyNewPhotos(") >= 2
     c["gallery.js — 같은 이름 키(travel.gal.author) 공유"] = "'travel.gal.author'" in gal
     return c

@@ -32,6 +32,9 @@
  14. 📍 장소 지정 시트의 선택 칩은 **지금 갤러리 장소 패널에 등록된 장소만** — 사진이 있는 패널 +
      `＋ 장소`로 만든 빈 패널(중복 없음, `위치 미분류` 제외). 일정·정산 항목 제목(예: 「아침 식사」·「숙박 체크인」)은
      패널에 없는 한 칩으로 나오지 않고, 아래 `장소 이름 직접 입력` + `저장` 은 그대로 있음
+ 15. 📷 GPS 가 빠진 사진(안드로이드 포토피커)도 **촬영시각(EXIF) ±2시간 안 사진의 장소**로 함께 묶임 —
+     좌표 없이 place·takenAt 만 보냄 · 같은 배치에서 먼저 올린 사진의 장소도 참조(목록을 다시 읽기 전) ·
+     EXIF 가 없으면 파일 수정 시각 · ±2시간 밖이면 장소 없이 촬영시각만 · 0,0 도 시각으로 매칭
 
     python3 tests/gallery-viewer-test.py        # 모바일 390×844
 """
@@ -199,6 +202,23 @@ def exif_jpeg(lat=37.2204, lng=128.8166, when="2026:12:13 15:04:05"):
     return b"\xff\xd8\xff\xe1" + struct.pack(">H", len(app) + 2) + app + JPG_1PX[2:]
 
 
+def exif_time_jpeg(when="2026:12:13 15:30:00"):
+    """GPS 없이 촬영시각(DateTimeOriginal)만 있는 JPEG — 안드로이드 포토피커처럼 위치가 빠진 사진."""
+    import struct
+    tiff = bytearray()
+    tiff += b"MM" + struct.pack(">H", 42) + struct.pack(">I", 8)
+    exif_off, dt_off = 26, 44
+    tiff += struct.pack(">H", 1) + struct.pack(">HHI", 0x8769, 4, 1) + struct.pack(">I", exif_off)
+    tiff += struct.pack(">I", 0)
+    assert len(tiff) == exif_off
+    tiff += struct.pack(">H", 1) + struct.pack(">HHI", 0x9003, 2, 20) + struct.pack(">I", dt_off)
+    tiff += struct.pack(">I", 0)
+    assert len(tiff) == dt_off
+    tiff += when.encode("ascii") + b"\x00"
+    app = b"Exif\x00\x00" + bytes(tiff)
+    return b"\xff\xd8\xff\xe1" + struct.pack(">H", len(app) + 2) + app + JPG_1PX[2:]
+
+
 def svg(n):
     return ('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800">'
             '<rect width="100%%" height="100%%" fill="%s"/>'
@@ -275,7 +295,7 @@ def route_handler(route):
         MP_DONES.append({"key": key, "parts": len(body.get("parts") or []), "size": total, "type": typ})
         ITEMS.append({"key": key, "name": key.split("/")[-1], "size": total, "type": typ,
                       "uploaded": int(time.time() * 1000), "place": init.get("place") or "",
-                      "lat": None, "lng": None})
+                      "lat": None, "lng": None, "takenAt": init.get("takenAt") or ""})
         route.fulfill(status=200, headers=headers, body=json.dumps(
             {"ok": True, "key": key, "size": total, "type": typ}))
         return
@@ -289,7 +309,8 @@ def route_handler(route):
         UPLOAD_TYPES.append({"name": name, "type": (route.request.headers.get("content-type") or "")})
         ITEMS.append({"key": "t1/" + name, "name": name, "size": 900, "type": (route.request.headers.get("content-type") or "image/png"),
                       "uploaded": int(time.time() * 1000), "place": place,
-                      "lat": float(lat) if lat else None, "lng": float(lng) if lng else None})
+                      "lat": float(lat) if lat else None, "lng": float(lng) if lng else None,
+                      "takenAt": q.get("takenAt", [""])[0]})     # 실제 Worker 처럼 촬영시각도 목록에 남깁니다
         route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True, "key": "t1/" + name}))
         return
     if "/object" in url and method == "DELETE":
@@ -1156,10 +1177,11 @@ def run(pw, out):
                             "groups": gal_groups(page)}
 
     # ⑯-1 위도·경도가 0,0 인 사진 — 위치 없음으로 보고 0,0 을 저장하지 않음(촬영시각만 남김)
+    #        (촬영시각은 ±2시간 안에 장소가 없는 12:00 — ⑱ 과 분리해 0,0 저장 여부만 봅니다)
     geo_before3 = len(GEO_CALLS)
     tmpz = os.path.join(tempfile.mkdtemp(), "zero-gps.jpg")
     with open(tmpz, "wb") as f:
-        f.write(exif_jpeg(0.0, 0.0))
+        f.write(exif_jpeg(0.0, 0.0, when="2026:12:13 12:00:00"))
     page.evaluate("() => { document.getElementById('toasts').innerHTML = ''; }")
     page.set_input_files("#galFile", [tmpz])
     for _ in range(90):
@@ -1242,6 +1264,58 @@ def run(pw, out):
         page.wait_for_timeout(120)
     page.wait_for_timeout(600)
     out["MOV 타입 보정"] = {"types": list(UPLOAD_TYPES), "panels": video_panels(page), "toast": toast_text(page)}
+
+    # ⑱ GPS 가 빠진 사진(안드로이드 포토피커) — 촬영시각 기준 ±2시간 안 사진의 장소로 함께 묶기
+    def upload_expect(paths, expect):
+        """토스트를 먼저 지우고 올려서, 앞 단계 토스트를 완료로 착각하지 않게 합니다."""
+        page.evaluate("() => { document.getElementById('toasts').innerHTML = ''; }")
+        q_from = len(UPLOAD_URLS)
+        page.set_input_files("#galFile", paths)
+        for _ in range(140):
+            if expect in toast_text(page):
+                break
+            page.wait_for_timeout(100)
+        page.wait_for_timeout(400)
+        return len(UPLOAD_URLS) - q_from
+
+    # ① 목록에 이미 있는 사진(제천휴게소 15:00·15:04)과 26분 차 — 좌표 없이 place·takenAt 만 보냄
+    q0 = len(UPLOAD_URLS)
+    tmp1 = os.path.join(tempfile.mkdtemp(), "gpsless-1530.jpg")
+    with open(tmp1, "wb") as f:
+        f.write(exif_time_jpeg("2026:12:13 15:30:00"))
+    n1 = upload_expect([tmp1], "1개 올렸습니다")
+    out["GPS 없는 사진 · 촬영시각 매칭"] = {"urls": UPLOAD_URLS[q0:], "done": n1, "panels": panels(page)}
+    page.screenshot(path=os.path.join(SHOTS, "gallery-gpsless-time.png"))
+
+    # ② 같은 배치(한 번에 2장) — 먼저 올린 GPS 사진의 장소를 목록을 다시 읽기 전에도 참조
+    q1 = len(UPLOAD_URLS)
+    d0 = tempfile.mkdtemp()
+    anchor = os.path.join(d0, "anchor-2000.jpg")
+    with open(anchor, "wb") as f:
+        f.write(exif_jpeg(37.2100, 128.8000, when="2026:12:13 20:00:00"))
+    gpsless2 = os.path.join(d0, "gpsless-2030.jpg")
+    with open(gpsless2, "wb") as f:
+        f.write(exif_time_jpeg("2026:12:13 20:30:00"))
+    n2 = upload_expect([anchor, gpsless2], "2개 올렸습니다")
+    out["같은 배치 매칭"] = {"urls": UPLOAD_URLS[q1:], "done": n2, "panels": panels(page)}
+
+    # ③ EXIF 가 아예 없는 사진 — 파일 수정 시각으로 ±2시간 안 장소
+    q2 = len(UPLOAD_URLS)
+    noex = os.path.join(tempfile.mkdtemp(), "noexif-1540.jpg")
+    with open(noex, "wb") as f:
+        f.write(JPG_1PX)
+    mt = time.mktime(time.strptime("2026-12-13 15:40:00", "%Y-%m-%d %H:%M:%S"))
+    os.utime(noex, (mt, mt))
+    n3 = upload_expect([noex], "1개 올렸습니다")
+    out["EXIF 없는 사진 · 수정시각 매칭"] = {"urls": UPLOAD_URLS[q2:], "done": n3, "panels": panels(page)}
+
+    # ④ ±2시간 밖 — 장소는 안 붙고 촬영시각만 남아야 함(예전 그대로)
+    q3 = len(UPLOAD_URLS)
+    far1 = os.path.join(tempfile.mkdtemp(), "gpsless-1200.jpg")
+    with open(far1, "wb") as f:
+        f.write(exif_time_jpeg("2026:12:13 12:00:00"))
+    n4 = upload_expect([far1], "1개 올렸습니다")
+    out["2시간 밖 촬영시각만"] = {"urls": UPLOAD_URLS[q3:], "done": n4, "panels": panels(page)}
 
     # ⑤ 올릴 수 없는 파일 — 실패 사유가 토스트에 보여야 함(예전에는 조용히 실패)
     page.evaluate("() => { document.getElementById('toasts').innerHTML = ''; }")
@@ -1498,6 +1572,34 @@ def comment_checks(out):
     }
 
 
+def timeplace_checks(out):
+    """GPS 가 빠진 사진 — 촬영시각 ±2시간 안 사진의 장소로(목록·같은 배치·파일 수정시각·범위 밖)."""
+    def q_of(rec, i=-1):
+        urls = rec["urls"] or []
+        return urllib.parse.parse_qs(urllib.parse.urlparse(urls[i] if urls else "").query)
+    a = out["GPS 없는 사진 · 촬영시각 매칭"]
+    aq = q_of(a)
+    b = out["같은 배치 매칭"]
+    b1, b2 = q_of(b, 0), q_of(b, 1)
+    c = out["EXIF 없는 사진 · 수정시각 매칭"]
+    cq = q_of(c)
+    d = out["2시간 밖 촬영시각만"]
+    dq = q_of(d)
+    return {
+        "GPS 없는 사진 — 촬영시각(15:30) ±2시간 안 사진의 장소 · 좌표는 안 보냄": a["done"] == 1
+            and aq.get("place") == ["제천휴게소"] and "lat" not in aq and "lng" not in aq
+            and aq.get("takenAt") == ["2026-12-13T15:30:00"],
+        "같은 배치 2장 — 뒤 사진(20:30)도 먼저 올린 사진(20:00)의 장소를 참조": b["done"] == 2
+            and b1.get("place") == ["M650 박물관"] and b1.get("lat") == ["37.21"]
+            and b2.get("place") == ["M650 박물관"] and "lat" not in b2
+            and b2.get("takenAt") == ["2026-12-13T20:30:00"],
+        "EXIF 없는 사진 — 파일 수정 시각(15:40) 으로 ±2시간 안 장소": c["done"] == 1
+            and cq.get("place") == ["제천휴게소"] and "takenAt" not in cq and "lat" not in cq,
+        "±2시간 밖(12:00) — 장소 없이 촬영시각만": d["done"] == 1
+            and "place" not in dq and dq.get("takenAt") == ["2026-12-13T12:00:00"] and "lat" not in dq,
+    }
+
+
 def place_checks(out):
     init = out["장소 패널 초기"]
     by2 = {p["place"]: p for p in out["잠금 해제 패널"]}
@@ -1596,7 +1698,7 @@ def place_checks(out):
             and grp_geo["기타 일정"]["count"] == up_by["기타 일정"]["count"] + 1,
         "0,0 GPS 사진 → 위치 없이 업로드(0,0 저장 안 함)": out["0,0 GPS"]["lat"] is None
             and out["0,0 GPS"]["lng"] is None and out["0,0 GPS"]["place"] is None
-            and out["0,0 GPS"]["takenAt"] == ["2026-12-13T15:04:05"] and out["0,0 GPS"]["geoNew"] == 0,
+            and out["0,0 GPS"]["takenAt"] == ["2026-12-13T12:00:00"] and out["0,0 GPS"]["geoNew"] == 0,
         "기타 일정에서 5장을 넘기면 독립 패널로 자동 분리": sa["M650 박물관"]["misc"] is False
             and sa["M650 박물관"]["count"] == 5
             and "M650 박물관" not in sa["기타 일정"]["places"]
@@ -1854,6 +1956,7 @@ def main():
     }
     checks.update(share_checks(out))
     checks.update(comment_checks(out))
+    checks.update(timeplace_checks(out))
     checks.update(place_checks(out))
     checks.update(lock_checks(out))
     checks.update(media_checks(out))

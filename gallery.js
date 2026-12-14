@@ -5,7 +5,7 @@
    ========================================================================= */
 (function () {
   const T = () => window.__travel;
-  const G = { cache: {}, loading: {}, urls: {}, status: '', viewer: null, pending: 0, sharing: false, places: {}, ui: {}, who: '', pushOn: false, pickAfter: null };
+  const G = { cache: {}, loading: {}, urls: {}, status: '', viewer: null, pending: 0, sharing: false, places: {}, ui: {}, who: '', pushOn: false, pickAfter: null, batch: {} };
   /* 📷 등록자 — 가족 네 사람. 댓글 이름과 같은 localStorage(travel.gal.author)를 함께 씁니다 */
   const WHO = ['아빠', '엄마', '선우', '은우'];
   const WHO_CLS = { '아빠': 'dad', '엄마': 'mom', '선우': 'one', '은우': 'two' };
@@ -330,19 +330,37 @@
     const d = Date.parse(String(c || ''));
     return isFinite(d) ? d : 0;
   }
-  /* ±win 안에서 시각이 가장 가까운, 장소가 있는 사진의 장소 — 영상이 「위치 미분류」로 따로 떨어지지 않게 */
+  /* 사진 기준 시각(올릴 때) — EXIF 촬영시각, 없으면 파일 수정 시각(폰에서 찍은 시각) */
+  function photoFileStamp(takenAt, f) {
+    const t = Date.parse(String(takenAt || ''));
+    if (isFinite(t) && t > 0) return t;
+    const m = Number(f && f.lastModified);
+    return isFinite(m) && m > 0 ? m : 0;
+  }
+  /* ±win 안에서 시각이 가장 가까운, 장소가 있는 사진의 장소 — 사진·영상이 「위치 미분류」로 따로 떨어지지 않게 */
   function nearTimePlace(tripId, ts, win) {
-    const list = G.cache[tripId] || [];
+    if (!isFinite(ts) || ts <= 0) return '';
     let best = '', bd = win + 1;
-    list.forEach(p => {
+    const scan = list => (list || []).forEach(p => {
       if (!p.place) return;
       const t = photoStamp(p);
       if (!t) return;
       const d = Math.abs(t - ts);
       if (d <= win && d < bd) { bd = d; best = p.place; }
     });
+    scan(G.cache[tripId]);
+    scan(G.batch[tripId]);          /* 같은 배치에서 방금 올린 사진 — 목록을 다시 읽기 전이라 따로 기억 */
     return best;
   }
+  /* 같은 배치(한 번에 고른 여러 장) 안의 매칭 — 사진 73장을 한 번에 올리면 G.cache 는 다 올린 뒤에야
+     새로 읽히므로, 그 전에 올린 사진의 장소·시각을 여기에 모아 nearTimePlace 가 함께 보게 합니다.
+     화면 목록(G.cache)에는 넣지 않습니다 — load() 가 덮어쓸 필요 없이 배치가 끝나면 지웁니다. */
+  function batchAdd(tripId, geo, stamp) {
+    if (!geo || !geo.place) return;
+    const b = G.batch[tripId] || (G.batch[tripId] = []);
+    b.push({ place: geo.place, takenAt: String(geo.takenAt || ''), created: stamp || 0 });
+  }
+  function batchClear(tripId) { if (G.batch) delete G.batch[tripId]; }
 
   /* ---------------- IndexedDB (로컬 미리보기) ---------------- */
   function idb() {
@@ -502,6 +520,7 @@
     const files = Array.prototype.slice.call(fileList || []);
     if (!files.length) return;
     let n = 0, fail = 0, firstErr = '';
+    batchClear(t.id);
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       setStatus('올리는 중… ' + (i + 1) + ' / ' + files.length + ' · ' + (f.name || ''));
@@ -510,17 +529,24 @@
         const img = /^image\//i.test(mime) && !/gif|svg/i.test(mime);
         const vid = /^video\//i.test(mime);
         if (!img && !vid) throw new Error('사진·영상 파일이 아닙니다 (' + (mime || '형식 없음') + ')');
-        let geo = null;
+        let geo = null, stamp = 0;
         if (img) {
           /* ① 압축 전에 원본 EXIF 의 GPS·촬영시각을 먼저 읽습니다 (캔버스를 거치면 사라짐) */
           const ex = await readExif(f);
-          if (ex) {
-            /* 0,0 은 위치 정보가 없는 사진 — 0,0 을 저장하지 않고 촬영시각만 남깁니다 */
-            const hasGeo = typeof ex.lat === 'number' && typeof ex.lng === 'number'
-              && !(Math.abs(ex.lat) < 1e-6 && Math.abs(ex.lng) < 1e-6);
-            geo = { lat: hasGeo ? ex.lat : null, lng: hasGeo ? ex.lng : null, takenAt: ex.takenAt || '', place: '' };
-            if (hasGeo) geo.place = nearPlace(t.id, geo.lat, geo.lng) || await revGeo(geo.lat, geo.lng);
-            if (!hasGeo && !geo.takenAt) geo = null;
+          /* 0,0 은 위치 정보가 없는 사진 — 0,0 을 저장하지 않습니다 */
+          const hasGeo = !!ex && typeof ex.lat === 'number' && typeof ex.lng === 'number'
+            && !(Math.abs(ex.lat) < 1e-6 && Math.abs(ex.lng) < 1e-6);
+          const exTakenAt = String((ex && ex.takenAt) || '');
+          stamp = photoFileStamp(exTakenAt, f);    /* 촬영시각 → 파일 수정 시각 */
+          if (hasGeo) {
+            geo = { lat: ex.lat, lng: ex.lng, takenAt: exTakenAt, place: '' };
+            geo.place = nearPlace(t.id, geo.lat, geo.lng) || await revGeo(geo.lat, geo.lng);
+          } else {
+            /* ② GPS 가 빠진 사진(안드로이드 포토피커 등) — 촬영시각 ±2시간 안의 사진 장소로 함께 묶습니다.
+                  촬영시각이 없으면 파일 수정 시각으로 봅니다. */
+            const np = stamp ? nearTimePlace(t.id, stamp, NEAR_TIME_MS) : '';
+            if (np) geo = { lat: null, lng: null, takenAt: exTakenAt, place: np };
+            else if (exTakenAt) geo = { lat: null, lng: null, takenAt: exTakenAt, place: '' };   /* 촬영시각만 */
           }
           const c = await compress(f);
           blob = c.blob;
@@ -529,11 +555,12 @@
         } else {
           /* ② 동영상 — 파일 안 GPS(©xyz), 없으면 촬영 시각이 가까운 사진의 장소로 함께 묶습니다 */
           const g = await readVideoGeo(f);
+          stamp = videoStamp(f);
           if (g) {
             geo = { lat: g.lat, lng: g.lng, takenAt: '', place: '' };
             geo.place = nearPlace(t.id, geo.lat, geo.lng) || await revGeo(geo.lat, geo.lng);
           } else {
-            const np = nearTimePlace(t.id, videoStamp(f), NEAR_TIME_MS);
+            const np = nearTimePlace(t.id, stamp, NEAR_TIME_MS);
             if (np) geo = { lat: null, lng: null, takenAt: '', place: np };
           }
         }
@@ -554,6 +581,8 @@
             takenAt: geo ? geo.takenAt : '', comments: [], uploader: myName(),
           });
         }
+        /* 이번 배치에서 뒤에 오는 사진·영상도 이 장소를 찾을 수 있게 */
+        batchAdd(t.id, geo, stamp);
         n++;
       } catch (e) {
         fail++;
@@ -561,6 +590,7 @@
         console.warn('[gallery] upload failed', f && f.name, e);
       }
     }
+    batchClear(t.id);
     G.cache[t.id] = null; delete G.cache[t.id];
     await load(t.id);
     setStatus('');
