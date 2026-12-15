@@ -749,7 +749,7 @@
         const chip = '<button type="button" class="gjchip' + (on ? ' on' : '') + '" data-act="gal:solo" data-place="' + esc2(g.place) + '" ' +
           'aria-pressed="' + (on ? 'true' : 'false') + '">📍 ' + esc2(g.place) + ' <span class="gj-n">(' + (g.misc ? '총 ' : '') + g.items.length + ')</span></button>';
         if (!canPick || !pickable[g.place]) return chip;
-        /* 🗂 병합할 장소 고르기 — 체크를 누를 때 장소로 넘어가(%solo%)지 않게 따로 버튼을 둡니다 */
+        /* 🗂 병합할 장소 고르기 — 체크를 누를 때 그 장소만 보기로 넘어가지 않게 따로 버튼을 둡니다 */
         const picked = !!G.placeSel[g.place];
         return '<span class="gjpick' + (picked ? ' on' : '') + '">' +
           '<button type="button" class="gjck" data-act="gal:placeck" data-place="' + esc2(g.place) + '" role="checkbox" ' +
