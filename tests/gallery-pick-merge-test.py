@@ -1,7 +1,7 @@
 """여행 앱 갤러리 — 잠금해제 즉시 사진 고르기 · 꾹 눌러 끌어 연속 선택 · 장소 병합 검증.
 
 확인하는 것
-  1. 잠금 상태(또는 가족·공유 링크)에서는 체크 동그라미(.selbox)도 장소 체크(.gjck)도 없고,
+  1. 잠금 상태(또는 가족·공유 링크)에서는 체크 동그라미(.selbox)도 장소 패널 체크(.ghead .gjck)도 없고,
      사진을 누르면 크게 보기(뷰어)가 열림
   2. 관리자 잠금해제(🔓)하면 「☑ 선택」 버튼 없이 사진마다 체크가 바로 보이고(10장), ✕ 삭제 버튼도 그대로(10개)
      · 체크를 누르면 그 사진이 선택되고(뷰어 안 열림), 1장이라도 고르면 화면 아래 #galSelBar 가 뜨고
@@ -9,7 +9,9 @@
      · 사진 자체를 누르면 예전처럼 뷰어가 열리고, 고른 것은 그대로 남음
   3. 꾹 눌러 끌기 — 사진을 길게 누른 채 다른 사진 위로 끌면 그 사이가 범위로 한 번에 선택됨
      (뷰어는 열리지 않음). 길게 누르기 전에 손가락이 움직이면(스크롤) 아무것도 고르지 않음
-  4. 장소 분류 체크박스 — 장소 칩마다 체크가 생기고, 2곳 이상 고르면 병합 버튼이 뜸.
+  4. 장소 분류 체크박스 — 상단 고정바(장소 칩)가 아니라 아래쪽 장소 패널 제목 줄에 체크가 생기고
+     (잠금해제에서만), 체크를 눌러도 패널이 접히지 않으며, 2곳 이상 고르면 병합 버튼이 뜸.
+     390px·PC(1280px) 제목 줄에서 체크·▾·이름·장수·✏️·🗑 이 한 줄에 겹침 없이 보임.
      병합 버튼 → 합칠 이름을 고르거나 입력하는 창 → 확인하면 POST /meta 로 그 장소 사진이 모두 옮겨지고
      패널·칩 카운트가 즉시 갱신됨(「위치 미분류」는 keys 로, 이름 있는 장소는 oldPlace 로)
   5. 콘솔 오류 0건
@@ -245,8 +247,13 @@ def pick_state(page):
         placeBar: !!pbar,
         placeBarText: pbar ? pbar.innerText.replace(/\\s+/g, ' ').trim() : '',
         mergeBtn: document.querySelectorAll('[data-act="gal:merge"]').length,
-        cks: Array.from(document.querySelectorAll('#galJumpBar .gjpick')).map(w => ({
-          place: w.querySelector('.gjck').dataset.place, on: w.classList.contains('on') })),
+        /* 병합할 장소 체크는 아래쪽 장소 패널 제목 줄(.ghead)에 있고, 상단 고정바에는 없습니다 */
+        cks: Array.from(document.querySelectorAll('#view .galpanel .ghead .gjck')).map(b => ({
+          place: b.dataset.place, on: b.classList.contains('on') })),
+        cksBar: document.querySelectorAll('#galJumpBar .gjck').length,
+        heads: Array.from(document.querySelectorAll('#view .galpanel')).map(s => ({
+          place: s.dataset.place, open: !s.classList.contains('isclosed'),
+          aria: (s.querySelector('.gmain') || s.querySelector('.ghead')).getAttribute('aria-expanded') })),
         depth: window.__travel.histDepth(),
       };
     }""")
@@ -267,6 +274,29 @@ def chips(page):
 
 def toast_text(page):
     return page.evaluate("() => { const t = document.querySelector('#toasts .toast'); return t ? t.textContent : ''; }")
+
+
+def head_layout(page):
+    """장소 패널 제목 줄 — 체크 · 접기/이름/장수 · ✏️ · 🗑 가 한 줄에 겹침 없이 다 보이는지"""
+    return page.evaluate("""() => Array.from(document.querySelectorAll('#view .galpanel')).map(s => {
+      const head = s.querySelector('.ghead');
+      const hr = head.getBoundingClientRect();
+      const items = ['.gjck', '.gmain', '.gedit', '.gdel'].map(sel => {
+        const e = head.querySelector(sel);
+        if (!e) return null;
+        const r = e.getBoundingClientRect();
+        const vis = getComputedStyle(e).display !== 'none' && r.width > 0;
+        return { sel: sel, vis: vis, x: r.x, right: r.right, y: r.y, bottom: r.bottom };
+      }).filter(Boolean);
+      let overlap = false;
+      for (let i = 1; i < items.length; i++) if (items[i].x < items[i-1].right - 1) overlap = true;
+      /* 한 줄인지 — 요소마다 높이가 달라도 가운데가 같은 높이면 같은 줄입니다 */
+      const cys = items.map(i => (i.y + i.bottom) / 2);
+      const rows = cys.length ? Math.max.apply(null, cys) - Math.min.apply(null, cys) : 0;
+      return { place: s.dataset.place, h: Math.round(hr.height), rows: Math.round(rows),
+               overlap: overlap, outRight: items.some(i => i.right > window.innerWidth + 1),
+               vis: items.map(i => i.sel + (i.vis ? ':보임' : ':숨김')) };
+    })""")
 
 
 def center(page, sel):
@@ -403,12 +433,19 @@ def run(pw, out):
         page.click('#galSelBar [data-act="gal:selend"]')
         page.wait_for_timeout(250)
 
-    # ── ⑥ 장소 분류 체크 — 1곳이면 병합 버튼 없음, 2곳이면 생김 ───────────────
+    # ── ⑥ 장소 분류 체크 — 아래쪽 장소 패널 제목 줄에 있고, 1곳이면 병합 버튼 없음·2곳이면 생김 ─
+    page.evaluate("() => window.scrollTo(0, 0)")
+    page.wait_for_timeout(250)
     out["장소 체크 후보"] = pick_state(page)["cks"]
-    page.click('#galJumpBar .gjck[data-place="하이원 리조트"]')
+    out["체크 전 헤더"] = pick_state(page)["heads"]
+    out["헤더 정렬 390"] = head_layout(page)
+    page.click('#view .galpanel[data-place="하이원 리조트"] .ghead .gjck')
     page.wait_for_timeout(250)
     out["장소 1곳 체크"] = pick_state(page)
-    page.click('#galJumpBar .gjck[data-place="위치 미분류"]')
+    out["체크 뒤 헤더"] = pick_state(page)["heads"]
+    out["헤더 정렬 390 체크뒤"] = head_layout(page)
+    page.screenshot(path=os.path.join(SHOTS, "travel-placeck-head-390.png"))
+    page.click('#view .galpanel[data-place="위치 미분류"] .ghead .gjck')
     page.wait_for_timeout(250)
     out["장소 2곳 체크"] = pick_state(page)
     page.screenshot(path=os.path.join(SHOTS, "travel-merge-bar-390.png"))
@@ -436,9 +473,9 @@ def run(pw, out):
     page.screenshot(path=os.path.join(SHOTS, "travel-merge-done-390.png"))
 
     # ── ⑦ 「기타 일정」(1~4장짜리 장소 묶음)까지 한 이름으로 병합 ──────────────
-    page.click('#galJumpBar .gjck[data-place="하이원 리조트"]')
+    page.click('#view .galpanel[data-place="하이원 리조트"] .ghead .gjck')
     page.wait_for_timeout(200)
-    page.click('#galJumpBar .gjck[data-place="기타 일정"]')
+    page.click('#view .galpanel[data-place="기타 일정"] .ghead .gjck')
     page.wait_for_timeout(250)
     out["기타 일정 체크"] = pick_state(page)
     page.click('[data-act="gal:merge"]')
@@ -468,7 +505,7 @@ def run(pw, out):
     out["지운 뒤"] = pick_state(page)
 
     # ── ⑧ 잠금을 다시 걸면 체크·병합 줄이 사라짐 ───────────────────────────
-    page.click('#galJumpBar .gjck[data-place="정선 아리랑시장"]')
+    page.click('#view .galpanel[data-place="정선 아리랑시장"] .ghead .gjck')
     page.wait_for_timeout(200)
     page.click('[data-act="tab:lock"]')
     page.wait_for_timeout(500)
@@ -490,7 +527,8 @@ def run(pw, out):
     page2.wait_for_timeout(350)
     out["가족 화면"] = page2.evaluate("""() => ({
       selbox: document.querySelectorAll('.ph .selbox').length,
-      gjck: document.querySelectorAll('#galJumpBar .gjck').length,
+      gjckBar: document.querySelectorAll('#galJumpBar .gjck').length,
+      gjckPanel: document.querySelectorAll('#view .galpanel .gjck').length,
       selbar: !!document.getElementById('galSelBar'),
       placebar: !!document.getElementById('galPlaceBar'),
       del: document.querySelectorAll('.grid3 .ph .del').length })""")
@@ -500,6 +538,32 @@ def run(pw, out):
     out["가족 — 뷰어"] = page2.evaluate("() => !!document.querySelector('#layer .viewer')")
     out["가족 콘솔 오류"] = list(errors2)
     ctx2.close()
+
+    # ── ⑩ PC(1280) — 제목 줄이 한 줄에 겹침 없이, 체크도 같은 자리에 ───────────
+    reset_items()
+    ctx3 = browser.new_context(viewport={"width": 1280, "height": 900})
+    page3 = ctx3.new_page()
+    errors3 = []
+    page3.on("console", lambda m: errors3.append(m.text) if m.type == "error" else None)
+    page3.on("pageerror", lambda e: errors3.append("pageerror: " + str(e)))
+    page3.route("**/r2mock.workers.dev/**", route_handler)
+    seed_page(page3)
+    open_gallery(page3)
+    page3.click('#galJumpBar .gjall')
+    page3.wait_for_timeout(400)
+    page3.click('[data-act="tab:lock"]')
+    page3.wait_for_timeout(3400)
+    out["PC 헤더 정렬"] = head_layout(page3)
+    out["PC 점검"] = pick_state(page3)
+    page3.screenshot(path=os.path.join(SHOTS, "travel-placeck-head-1280.png"))
+    page3.click('#view .galpanel[data-place="하이원 리조트"] .ghead .gjck')
+    page3.wait_for_timeout(200)
+    page3.click('#view .galpanel[data-place="기타 일정"] .ghead .gjck')
+    page3.wait_for_timeout(250)
+    out["PC 2곳 체크"] = pick_state(page3)
+    page3.screenshot(path=os.path.join(SHOTS, "travel-placeck-merge-1280.png"))
+    out["PC 콘솔 오류"] = list(errors3)
+    ctx3.close()
     browser.close()
 
 
@@ -527,6 +591,18 @@ def main():
     relock = out["다시 잠금"]
     fam = out["가족 화면"]
     selbar_pos = out["선택 줄 위치"]
+    lay390 = out["헤더 정렬 390"]
+    lay390b = out["헤더 정렬 390 체크뒤"]
+    lay_pc = out["PC 헤더 정렬"]
+    pc_pick = out["PC 2곳 체크"]
+
+    def heads_ok(lay):
+        return bool(lay) and all(r["rows"] <= 2 and not r["overlap"] and not r["outRight"]
+                                 and r["h"] <= 60 and any(v.startswith(".gjck:보임") for v in r["vis"])
+                                 for r in lay)
+
+    def heads_open(lay):
+        return {r["place"]: r["open"] for r in lay}
 
     p2_panels = {p["place"]: p["count"] for p in m2["panels"]}
     checks = {
@@ -554,8 +630,16 @@ def main():
         "터치로 꾸 누루어 끌기 — 범위 선택·화면 안 스크롤": out["터치 끌기 끝"]["picked"] == [
             "t1/photo3.svg", "t1/photo4.svg", "t1/photo5.svg", "t1/photo6.svg"]
             and out["터치 끌기 스크롤"] == 0 and out["터치 끌기 끝"]["viewer"] is False,
-        "장소 칩마다 체크(전체 제외 4곳)": [c["place"] for c in unlock["cks"]] == [
-            "하이원 리조트", "기타 일정", "정선 아리랑시장", "위치 미분류"],
+        "장소 패널마다 체크(전체 제외 4곳)·상단 고정바엔 없음": [c["place"] for c in unlock["cks"]] == [
+            "하이원 리조트", "기타 일정", "정선 아리랑시장", "위치 미분류"]
+            and unlock["cksBar"] == 0 and lock["cksBar"] == 0,
+        "390 제목 줄 — 체크·▾이름·장수·✏️·🗑 한 줄·겹침 없음": heads_ok(lay390) and heads_ok(lay390b),
+        "390 제목 줄 — 체크를 눌러도 패널이 접히지 않음": heads_open(out["체크 전 헤더"]) == heads_open(out["체크 뒤 헤더"])
+            and all(v for v in heads_open(out["체크 뒤 헤더"]).values()),
+        "390 제목 줄 — 고른 패널 체크가 켜짐·나머지는 꺼짐": [c["place"] for c in p1["cks"] if c["on"]] == ["하이원 리조트"],
+        "PC(1280) 제목 줄 — 한 줄·겹침 없음·체크 보임": heads_ok(lay_pc),
+        "PC(1280) — 2곳 체크하면 병합 버튼": pc_pick["cksBar"] == 0 and pc_pick["mergeBtn"] == 1
+            and "📍 2곳" in pc_pick["placeBarText"],
         "장소 1곳 — 줄은 뜨지만 병합 버튼 없음": p1["placeBar"] is True and p1["mergeBtn"] == 0
             and p1["placeBarText"].startswith("📍 1곳"),
         "장소 2곳 — 병합 버튼 생김": p2["mergeBtn"] == 1 and "📍 2곳" in p2["placeBarText"],
@@ -583,10 +667,10 @@ def main():
             and out["지운 뒤"]["ph"] == 9,
         "다시 잠금 — 체크·병합 줄 사라짐": relock["selbox"] == 0 and relock["placeBar"] is False
             and relock["cks"] == [],
-        "가족 화면 — 체크 없음·삭제 없음·줄 없음": fam["selbox"] == 0 and fam["gjck"] == 0
-            and fam["selbar"] is False and fam["placebar"] is False and fam["del"] == 0,
+        "가족 화면 — 체크 없음·삭제 없음·줄 없음": fam["selbox"] == 0 and fam["gjckBar"] == 0
+            and fam["gjckPanel"] == 0 and fam["selbar"] is False and fam["placebar"] is False and fam["del"] == 0,
         "가족 화면 — 사진은 뷰어로": out["가족 — 뷰어"] is True,
-        "콘솔 오류 0": not out["모바일 콘솔 오류"] and not out["가족 콘솔 오류"],
+        "콘솔 오류 0": not out["모바일 콘솔 오류"] and not out["가족 콘솔 오류"] and not out["PC 콘솔 오류"],
     }
     print("\n--- checks ---")
     for k, v in checks.items():

@@ -631,7 +631,7 @@ def placebar_state(page):
         return {place: s.dataset.place, closed: s.classList.contains('isclosed'),
                 bodyHidden: body ? body.hidden : null,
                 caret: (head && head.querySelector('.gc')) ? head.querySelector('.gc').textContent : '',
-                aria: head ? head.getAttribute('aria-expanded') : '',
+                aria: (head ? (head.querySelector('.gmain') || head).getAttribute('aria-expanded') : ''),
                 thumbs: s.querySelectorAll('.ph').length, visibleThumbs: vis,
                 blockedByPlaceButton: false};
       });

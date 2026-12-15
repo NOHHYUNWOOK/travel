@@ -681,7 +681,10 @@
   function panelsHtml(photos) {
     const t = trip();
     const st = uiState(t);
-    return panelGroups(photos, t ? G.places[t.id] : []).map(g => {
+    const groups = panelGroups(photos, t ? G.places[t.id] : []);
+    /* 사라진 장소가 체크에 남아 있지 않게 — 그리기 전에 한 번 정리합니다(아래 병합 줄 장수도 여기 맞춰집니다) */
+    prunePlaceSel(groups);
+    return groups.map(g => {
       /* 장소 이름 수정·패널 추가/삭제는 잠금 해제된 관리자 화면만 — 가족·공유 화면과 잠금 상태에는 그리지 않습니다.
          편집 모드에서는 글자 없이 아이콘(✏️ · 🗑)만 보이고, 설명은 aria-label·title 로 남깁니다. */
       const acts = (editOn() && g.place !== NO_PLACE && !g.misc)
@@ -691,12 +694,22 @@
       /* 「기타 일정」은 여러 장소를 묶은 패널이라 이름 수정·삭제 대신 안에 든 장소를 title 로 보여 줍니다 */
       const tip = g.misc ? (MISC_PLACE + ' — ' + (g.places || []).join(' · ')) : g.place;
       const open = panelOpen(st, g.place);
+      /* 🗂 병합할 장소 고르기 — 체크 동그라미는 상단 장소 칩이 아니라 이 패널 제목 줄 맨 앞에 둡니다.
+         잠금을 푼 관리자(🔓)만 보고 누를 수 있고, 「전체」는 패널이 아니라 여기 없습니다 —
+         실제 장소·「기타 일정」·「위치 미분류」·빈 패널 모두 고를 수 있습니다.
+         체크는 접기(gal:toggle)와 따로 도는 버튼이라 눌러도 패널이 접히지 않습니다. */
+      const picked = !!G.placeSel[g.place];
+      const ck = editOn()
+        ? '<button type="button" class="gjck' + (picked ? ' on' : '') + '" data-act="gal:placeck" data-place="' + esc2(g.place) + '" role="checkbox" ' +
+          'aria-checked="' + (picked ? 'true' : 'false') + '" aria-label="' + esc2(g.place) + ' 병합할 장소로 고르기" title="병합할 장소로 고르기">✓</button>'
+        : '';
       /* 제목 줄(📍 장소명 · N장)을 누르면 그 패널만 접히고 펼쳐집니다 — ▾ 펼침 / ▸ 접힘 */
-      return '<section class="galpanel' + (g.empty ? ' isempty' : '') + (open ? '' : ' isclosed') + '" data-place="' + esc2(g.place) + '">' +
-        '<div class="ghead" data-act="gal:toggle" data-place="' + esc2(g.place) + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">' +
+      return '<section class="galpanel' + (g.empty ? ' isempty' : '') + (open ? '' : ' isclosed') + (picked ? ' ispicked' : '') + '" data-place="' + esc2(g.place) + '">' +
+        '<div class="ghead">' + ck +
+        '<span class="gmain" data-act="gal:toggle" data-place="' + esc2(g.place) + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">' +
         '<span class="gc" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
         '<span class="gp" title="' + esc2(tip) + '">📍 ' + esc2(g.place) + '</span>' +
-        '<span class="gn">' + g.items.length + '장</span>' + acts + '</div>' +
+        '<span class="gn">' + g.items.length + '장</span></span>' + acts + '</div>' +
         '<div class="gbody"' + (open ? '' : ' hidden') + '>' +
         (g.items.length
           ? '<div class="grid3">' + g.items.map(thumbHtml).join('') + '</div>'
@@ -733,28 +746,14 @@
     if (!groups.length) return '';
     const st = uiState(trip());
     const allOn = st.mode === 'all';
-    const canPick = editOn();
-    /* 체크박스는 실제 장소 분류 칩마다 — 「전체」만 빼고 「기타 일정」·「위치 미분류」도 고를 수 있습니다.
-       1~4장짜리 작은 장소는 화면에서 기타 일정으로 묶여 보이므로, 기타 일정을 고르면 그 안의 장소들이
-       함께 바뀌는 것으로 약였습니다(그러지 않으면 작은 장소는 병합할 길이 없음). */
-    const pickable = {};
-    groups.forEach(g => { if (g.place) pickable[g.place] = 1; });
-    /* 사라진 장소가 체크에 남아 있지 않게 */
-    Object.keys(G.placeSel).forEach(n => { if (!pickable[n]) delete G.placeSel[n]; });
+    /* 상단 고정바는 장소로 보기(필터) 칩만 — 병합할 장소를 고르는 체크는 아래쪽 장소 패널 제목 줄에 있습니다 */
     return '<div id="galJumpBar" role="group" aria-label="장소별로 보기">' +
       '<button type="button" class="gjchip gjall' + (allOn ? ' on' : '') + '" data-act="gal:solo" data-place="" ' +
       'aria-pressed="' + (allOn ? 'true' : 'false') + '">전체</button>' +
       groups.map(g => {
         const on = st.mode === 'solo' && st.solo === g.place;
-        const chip = '<button type="button" class="gjchip' + (on ? ' on' : '') + '" data-act="gal:solo" data-place="' + esc2(g.place) + '" ' +
+        return '<button type="button" class="gjchip' + (on ? ' on' : '') + '" data-act="gal:solo" data-place="' + esc2(g.place) + '" ' +
           'aria-pressed="' + (on ? 'true' : 'false') + '">📍 ' + esc2(g.place) + ' <span class="gj-n">(' + (g.misc ? '총 ' : '') + g.items.length + ')</span></button>';
-        if (!canPick || !pickable[g.place]) return chip;
-        /* 🗂 병합할 장소 고르기 — 체크를 누를 때 그 장소만 보기로 넘어가지 않게 따로 버튼을 둡니다 */
-        const picked = !!G.placeSel[g.place];
-        return '<span class="gjpick' + (picked ? ' on' : '') + '">' +
-          '<button type="button" class="gjck" data-act="gal:placeck" data-place="' + esc2(g.place) + '" role="checkbox" ' +
-          'aria-checked="' + (picked ? 'true' : 'false') + '" aria-label="' + esc2(g.place) + ' 병합할 장소로 고르기" title="병합할 장소로 고르기">✓</button>' +
-          chip + '</span>';
       }).join('') +
       '</div>';
   }
@@ -780,7 +779,8 @@
       s.classList.toggle('isclosed', !open);
       const head = s.querySelector('.ghead');
       if (head) {
-        head.setAttribute('aria-expanded', open ? 'true' : 'false');
+        const main = head.querySelector('.gmain') || head;
+        main.setAttribute('aria-expanded', open ? 'true' : 'false');
         const c = head.querySelector('.gc'); if (c) c.textContent = open ? '▾' : '▸';
       }
       const body = s.querySelector('.gbody'); if (body) body.hidden = !open;
@@ -1562,8 +1562,8 @@
   }
 
   /* ===================== 🗂 장소 분류 체크 → 병합 =====================
-     잠금을 푼 관리자(🔓)면 상단 장소 칩마다 체크 동그라미가 생깁니다. 두 곳 이상 체크하면 화면 아래에
-     「병합」 버튼이 뜨고, 누르면 합칠 장소 이름을 고르거나 직접 입력하는 창이 열립니다.
+     잠금을 푼 관리자(🔓)면 아래쪽 장소 패널 제목 줄 맨 앞에 체크 동그라미가 생깁니다.
+     두 곳 이상 체크하면 화면 아래에 「병합」 버튼이 뜨고, 누르면 합칠 장소 이름을 고르거나 직접 입력하는 창이 열립니다.
      확인하면 그 장소들에 든 사진·영상의 place 를 모두 새 이름으로 바꾸고(Worker POST /meta),
      빈 장소 패널 목록(customPlaces)도 함께 정리합니다. */
   function placePickReset() {
@@ -1571,6 +1571,12 @@
     const bar = document.getElementById('galPlaceBar');
     if (bar) bar.remove();
     paintBarSpace();
+  }
+  /* 화면에서 사라진 장소(병합으로 이름이 바뀌었거나 패널을 지움)가 체크에 남아 있지 않게 정리합니다 */
+  function prunePlaceSel(groups) {
+    const have = {};
+    (groups || []).forEach(g => { if (g.place) have[g.place] = 1; });
+    Object.keys(G.placeSel).forEach(n => { if (!have[n]) delete G.placeSel[n]; });
   }
   /* 체크한 장소들에 든 사진 수(등록자 필터와 상관없이 전체) — 「기타 일정」은 그 안의 장소 사진까지 */
   function placeSelGroups() {
@@ -1589,11 +1595,13 @@
     paintPlacePick();
   }
   function paintPlacePick() {
-    Array.prototype.forEach.call(document.querySelectorAll('#galJumpBar .gjpick'), w => {
-      const b = w.querySelector('.gjck'); if (!b) return;
+    /* 체크는 아래쪽 장소 패널 제목 줄마다 — 화면에 그려진 체크만 상태에 맞춰 다시 칠합니다 */
+    Array.prototype.forEach.call(document.querySelectorAll('#view .galpanel .ghead .gjck'), b => {
       const on = !!G.placeSel[b.dataset.place || ''];
-      w.classList.toggle('on', on);
+      b.classList.toggle('on', on);
       b.setAttribute('aria-checked', on ? 'true' : 'false');
+      const sec = b.closest('.galpanel');
+      if (sec) sec.classList.toggle('ispicked', on);
     });
     paintPlaceBar();
   }
@@ -2272,11 +2280,12 @@
     else if (a === 'gal:toggle') { togglePanel(el.dataset.place || ''); }
   }, true);
 
-  /* 제목 줄은 버튼처럼 키보드로도 접고 펼칩니다 (Enter·Space) */
+  /* 제목 줄은 버튼처럼 키보드로도 접고 펼칩니다 (Enter·Space) — 제목 줄 안의 체크·✏️·🗑 은 제 키를 씁니다 */
   document.addEventListener('keydown', e => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const el = e.target && e.target.closest ? e.target.closest('[data-act="gal:toggle"]') : null;
     if (!el) return;
+    if (e.target !== el && e.target.closest('[data-act]:not([data-act="gal:toggle"])')) return;
     e.preventDefault(); e.stopPropagation();
     togglePanel(el.dataset.place || '');
   }, true);

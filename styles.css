@@ -614,13 +614,28 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 /* 📍 장소별 사진 패널 — 제목 줄을 누르면 그 패널만 접히고 펼쳐집니다(▾ 펼침 / ▸ 접힘) */
 .galpanel{ border-top:1px solid #eef3f9; }
 .galpanel:first-of-type{ border-top:0; }
-.ghead{ display:flex; align-items:center; gap:8px; padding:12px 14px 0; flex-wrap:nowrap; cursor:pointer; user-select:none; -webkit-user-select:none; }
-.galpanel.isclosed .ghead{ padding-bottom:12px; }
+.ghead{ display:flex; align-items:center; gap:8px; padding:0 14px; flex-wrap:nowrap; user-select:none; -webkit-user-select:none; }
+/* 제목 줄에서 누를 수 있는 부분(▾ · 📍 이름 · 장수) — 체크·✏️·🗑 과 따로 움직입니다 */
+.gmain{
+  display:flex; align-items:center; gap:8px; min-width:0;
+  flex:1 1 auto; padding:11px 0; cursor:pointer;
+}
 .ghead .gc{ flex:0 0 auto; width:12px; font-size:11px; color:#8aa0b6; text-align:center; }
 /* 제목이 길어도 버튼이 둘째 줄로 내려가지 않게 — 이름만 줄여서 … 로 보입니다 */
 .ghead .gp{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ghead .gp{ font-size:13.5px; font-weight:800; color:var(--ink); }
 .ghead .gn{ font-size:11.5px; color:var(--muted); font-weight:700; flex:0 0 auto; }
+/* 🗂 병합할 장소 고르기 — 제목 줄 맨 앞 체크 동그라미(잠금을 푼 관리자만).
+   접기(gal:toggle)와 따로 도는 버튼이라 눌러도 패널이 접히지 않습니다. */
+.ghead .gjck{
+  flex:0 0 auto; width:24px; height:24px; border-radius:50%; padding:0;
+  border:1.5px solid #cfe0ee; background:#fff; color:transparent;
+  font-size:11px; font-weight:900; line-height:1; display:grid; place-items:center;
+  box-shadow:0 1px 3px rgba(15,35,60,.10); -webkit-appearance:none; appearance:none; cursor:pointer;
+}
+.ghead .gjck.on{ background:var(--accent); border-color:var(--accent); color:#fff; }
+.galpanel.ispicked .ghead .gp{ color:#0b5d80; }
+.galpanel.ispicked .ghead .gn{ color:#0b5d80; }
 /* 잠금을 풀었을 때만 보이는 아이콘 버튼(✏️·🗑) — 글자 없이 아이콘만, 누를 수 있는 크기는 유지 */
 .ghead .gedit{
   margin-left:auto; font-size:12px; font-weight:700; color:#0b5d80; background:#eaf6fd;
@@ -632,7 +647,7 @@ body.colresizing .colgrip::after{ background:#d9a520; }
   border:1px solid #fbd6d2; border-radius:9px; padding:3px 7px; min-width:28px; flex:0 0 auto;
   display:inline-flex; align-items:center; justify-content:center; line-height:1.45;
 }
-.galpanel .grid3{ padding:10px 14px 6px; }
+.galpanel .grid3{ padding:8px 14px 6px; }
 .galpanel .gempty{ padding:10px 14px 14px; font-size:12.5px; color:#8395ab; }
 
 /* ---------- 📷 등록자 (아빠·엄마·선우·은우) ---------- */
@@ -693,17 +708,6 @@ body.colresizing .colgrip::after{ background:#d9a520; }
 body.galsel #view{ padding-bottom:88px; }
 body.galpick #view{ padding-bottom:84px; }
 body.galsel.galpick #view{ padding-bottom:138px; }
-/* 🗂 병합할 장소 고르기 — 상단 장소 칩 앞에 붙는 체크 동그라미 */
-.gjpick{ display:inline-flex; align-items:center; gap:5px; flex:0 0 auto; }
-.gjck{
-  flex:0 0 auto; width:24px; height:24px; border-radius:50%; padding:0;
-  border:1.5px solid #cfe0ee; background:#fff; color:transparent;
-  font-size:11px; font-weight:900; line-height:1; display:grid; place-items:center;
-  box-shadow:0 1px 3px rgba(15,35,60,.10); -webkit-appearance:none; appearance:none; cursor:pointer;
-}
-.gjpick.on .gjck{ background:var(--accent); border-color:var(--accent); color:#fff; }
-.gjpick.on .gjchip{ background:#eaf6fd; border-color:#bfe4f8; }
-.gjpick.on .gjchip .gj-n{ color:#0b5d80; }
 /* 🗂 장소 병합 줄 — 선택 줄 위로 쌓입니다 */
 .placebar{
   position:fixed; left:0; right:0; bottom:0; z-index:41;
