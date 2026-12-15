@@ -530,7 +530,11 @@
       setStatus('올리는 중… ' + (i + 1) + ' / ' + files.length + ' · ' + (f.name || ''));
       try {
         let blob = f, mime = mimeOf(f), name = f.name || ('photo' + Date.now());
-        const img = /^image\//i.test(mime) && !/gif|svg/i.test(mime);
+        /* 🎞️ GIF 는 캔버스로 다시 그리면 첫 장면만 남아 멈춘 그림(jpg/webp)이 되므로
+           압축하지 않고 원본 그대로(image/gif · .gif) 올립니다. 그래야 움직이는 그림이 그대로 남습니다. */
+        const gif = /^image\/gif$/i.test(mime) || (/\.gif$/i.test(String(f.name || '')) && !/^video\//i.test(mime));
+        if (gif) mime = 'image/gif';
+        const img = /^image\//i.test(mime) && !/svg/i.test(mime);
         const vid = /^video\//i.test(mime);
         if (!img && !vid) throw new Error('사진·영상 파일이 아닙니다 (' + (mime || '형식 없음') + ')');
         let geo = null, stamp = 0;
@@ -552,10 +556,17 @@
             if (np) geo = { lat: null, lng: null, takenAt: exTakenAt, place: np };
             else if (exTakenAt) geo = { lat: null, lng: null, takenAt: exTakenAt, place: '' };   /* 촬영시각만 */
           }
-          const c = await compress(f);
-          blob = c.blob;
-          mime = c.ext === 'webp' ? 'image/webp' : 'image/jpeg';
-          name = name.replace(/\.[^.]+$/, '') + '.' + c.ext;
+          if (gif) {
+            /* 🎞️ 원본 GIF 그대로 — 움직임을 살리고 확장자도 .gif 로 */
+            blob = f;
+            mime = 'image/gif';
+            if (!/\.gif$/i.test(name)) name = name.replace(/\.[^.]+$/, '') + '.gif';
+          } else {
+            const c = await compress(f);
+            blob = c.blob;
+            mime = c.ext === 'webp' ? 'image/webp' : 'image/jpeg';
+            name = name.replace(/\.[^.]+$/, '') + '.' + c.ext;
+          }
         } else {
           /* ② 동영상 — 파일 안 GPS(©xyz), 없으면 촬영 시각이 가까운 사진의 장소로 함께 묶습니다 */
           const g = await readVideoGeo(f);
@@ -1034,9 +1045,9 @@
     const photos = whoFilter(allPhotos);
     const notice = on()
       ? (fam()
-        ? '<div class="notice blue"><div>👨‍👩‍👧‍👦 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
+        ? '<div class="notice blue"><div>👨‍👩‍👧‍👦 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 사진은 올릴 때 긴 변 2000px·JPEG/WebP로 압축하고, 🎞️ GIF 는 움직이는 그대로 올립니다.</div></div>'
         : sh
-          ? '<div class="notice blue"><div>🔗 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 올릴 때 긴 변 2000px·JPEG/WebP로 자동 압축합니다.</div></div>'
+          ? '<div class="notice blue"><div>🔗 <b>가족 공유 갤러리</b> — 여기서 올린 사진·영상은 가족 모두에게 바로 보입니다. 사진은 올릴 때 긴 변 2000px·JPEG/WebP로 압축하고, 🎞️ GIF 는 움직이는 그대로 올립니다.</div></div>'
         : '')
       : '<div class="notice"><div><b>R2 미설정</b> — 지금 올리는 사진은 <b>이 기기에만</b> 저장됩니다. ⚙ 설정에서 Worker 주소·토큰을 넣으면 폰·PC에서 함께 봅니다.</div></div>';
     const hasPanels = !!(photos.length || (G.places[t.id] || []).length);
