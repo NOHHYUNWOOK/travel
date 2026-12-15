@@ -6,8 +6,10 @@
 (function () {
   const T = () => window.__travel;
   const G = { cache: {}, loading: {}, urls: {}, status: '', viewer: null, pending: 0, sharing: false, places: {}, ui: {}, who: '', pushOn: false, pickAfter: null, batch: {},
-    /* ☑ 여러 장 선택 — 관리자 잠금해제(🔓)에서만 켜집니다. ids 는 지금 고른 사진 id */
-    sel: { on: false, ids: {} } };
+    /* ☑ 사진 고르기 — 관리자 잠금해제 상태면 늘 쓸 수 있습니다. ids 는 지금 고른 사진 id */
+    sel: { ids: {} },
+    /* 🗂 장소 고르기 — 장소 분류 체크박스로 고른 이름들(2곳 이상이면 병합) */
+    placeSel: {} };
   /* 📷 등록자 — 가족 네 사람. 댓글 이름과 같은 localStorage(travel.gal.author)를 함께 씁니다 */
   const WHO = ['아빠', '엄마', '선우', '은우'];
   const WHO_CLS = { '아빠': 'dad', '엄마': 'mom', '선우': 'one', '은우': 'two' };
@@ -629,20 +631,25 @@
   }
   /* 썸네일 카드 — 등록자(아빠·엄마…) 배지는 목록에서는 그리지 않습니다(사진만 깔끔하게).
      등록자를 바꾸는 곳은 사진을 눌러 크게 보는 뷰어 상단 하나입니다.
-     ☑ 선택 모드에서는 오른쪽 위에 체크 동그라미가 생기고, ✕ 삭제 대신 눌러서 고릅니다. */
+     잠금을 푼 관리자(🔓)면 사진마다 왼쪽 위에 체크 동그라미가 늘 보입니다(☑ 선택 같은 별도 단계 없음).
+     · 체크를 누르면 그 사진을 고르고/풀고, 사진 자체를 누르면 크게 보기(뷰어)로 열립니다.
+     · 오른쪽 위 ✕ 는 그 사진만 지우는 버튼이고, 체크와 겹치지 않습니다. */
   function thumbHtml(p) {
     const vid = isVideo(p);
     const n = (p.comments || []).length;
     const sel = !!G.sel.ids[p.id];
+    const canPick = editOn();
     const thumb = vid
       ? '<div class="upl" style="background:#0f172a;color:#cfe3f4"><span class="ic">🎬</span><span>' + esc2((p.name || '').slice(-14)) + '</span></div>'
-      : '<img src="' + esc2(p.src) + '" loading="lazy" alt="' + esc2(p.name || '') + '">';
-    return '<div class="ph' + (G.sel.on ? ' selmode' : '') + (sel ? ' sel' : '') + '" data-act="gal:view" data-id="' + esc2(p.id) + '" data-place="' + esc2(placeOf(p)) + '"' +
-      (G.sel.on ? ' role="checkbox" aria-checked="' + (sel ? 'true' : 'false') + '" aria-label="' + esc2(p.name || '사진') + ' 고르기"' : '') + '>' + thumb +
+      : '<img src="' + esc2(p.src) + '" loading="lazy" draggable="false" alt="' + esc2(p.name || '') + '">';
+    return '<div class="ph' + (canPick ? ' selmode' : '') + (sel ? ' sel' : '') + '" data-act="gal:view" data-id="' + esc2(p.id) + '" data-place="' + esc2(placeOf(p)) + '">' + thumb +
       (vid ? '<span class="vb">▶ 동영상</span>' : '') +
       (n ? '<span class="cbdg" aria-label="댓글 ' + n + '개">💬 ' + n + '</span>' : '') +
-      (G.sel.on ? '<span class="selbox" aria-hidden="true">✓</span>' : '') +
-      (editOn() && !G.sel.on ? '<button class="del" data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">✕</button>' : '') + '</div>';
+      (canPick
+        ? '<button type="button" class="selbox" data-act="gal:selck" data-id="' + esc2(p.id) + '" role="checkbox" aria-checked="' + (sel ? 'true' : 'false') + '" ' +
+          'aria-label="' + esc2(p.name || '사진') + ' 고르기" title="고르기">✓</button>'
+        : '') +
+      (canPick ? '<button class="del" data-act="gal:del" data-id="' + esc2(p.id) + '" aria-label="삭제">✕</button>' : '') + '</div>';
   }
   /* 화면에 그릴 패널 목록 — 5장 이상 장소는 독립 패널, 1~4장 장소는 「기타 일정」 하나로,
      `＋ 장소`로 만든 빈 패널은 그대로, 「위치 미분류」는 따로 맨 뒤에 둡니다. */
@@ -716,7 +723,7 @@
     return false;
   }
   /* 갤러리에 새로 들어올 때(탭 이동·여행 전환) 모두 접힌 상태와 전체 보기로 되돌립니다 */
-  function resetPanels() { G.ui = {}; G.who = ''; selReset(); }
+  function resetPanels() { G.ui = {}; G.who = ''; selReset(); placePickReset(); }
   function jumpGroups(photos) {
     const t = trip();
     return panelGroups(photos, t ? G.places[t.id] : []);
@@ -726,11 +733,29 @@
     if (!groups.length) return '';
     const st = uiState(trip());
     const allOn = st.mode === 'all';
+    const canPick = editOn();
+    /* 체크박스는 실제 장소 분류 칩마다 — 「전체」만 빼고 「기타 일정」·「위치 미분류」도 고를 수 있습니다.
+       1~4장짜리 작은 장소는 화면에서 기타 일정으로 묶여 보이므로, 기타 일정을 고르면 그 안의 장소들이
+       함께 바뀌는 것으로 약였습니다(그러지 않으면 작은 장소는 병합할 길이 없음). */
+    const pickable = {};
+    groups.forEach(g => { if (g.place) pickable[g.place] = 1; });
+    /* 사라진 장소가 체크에 남아 있지 않게 */
+    Object.keys(G.placeSel).forEach(n => { if (!pickable[n]) delete G.placeSel[n]; });
     return '<div id="galJumpBar" role="group" aria-label="장소별로 보기">' +
       '<button type="button" class="gjchip gjall' + (allOn ? ' on' : '') + '" data-act="gal:solo" data-place="" ' +
       'aria-pressed="' + (allOn ? 'true' : 'false') + '">전체</button>' +
-      groups.map(g => '<button type="button" class="gjchip' + (st.mode === 'solo' && st.solo === g.place ? ' on' : '') + '" data-act="gal:solo" data-place="' + esc2(g.place) + '" ' +
-        'aria-pressed="' + (st.mode === 'solo' && st.solo === g.place ? 'true' : 'false') + '">📍 ' + esc2(g.place) + ' <span class="gj-n">(' + (g.misc ? '총 ' : '') + g.items.length + ')</span></button>').join('') +
+      groups.map(g => {
+        const on = st.mode === 'solo' && st.solo === g.place;
+        const chip = '<button type="button" class="gjchip' + (on ? ' on' : '') + '" data-act="gal:solo" data-place="' + esc2(g.place) + '" ' +
+          'aria-pressed="' + (on ? 'true' : 'false') + '">📍 ' + esc2(g.place) + ' <span class="gj-n">(' + (g.misc ? '총 ' : '') + g.items.length + ')</span></button>';
+        if (!canPick || !pickable[g.place]) return chip;
+        /* 🗂 병합할 장소 고르기 — 체크를 누를 때 장소로 넘어가(%solo%)지 않게 따로 버튼을 둡니다 */
+        const picked = !!G.placeSel[g.place];
+        return '<span class="gjpick' + (picked ? ' on' : '') + '">' +
+          '<button type="button" class="gjck" data-act="gal:placeck" data-place="' + esc2(g.place) + '" role="checkbox" ' +
+          'aria-checked="' + (picked ? 'true' : 'false') + '" aria-label="' + esc2(g.place) + ' 병합할 장소로 고르기" title="병합할 장소로 고르기">✓</button>' +
+          chip + '</span>';
+      }).join('') +
       '</div>';
   }
   /* 장소 버튼 줄이 탭 줄 바로 아래에 붙도록 탭 줄 높이를 CSS 변수로 넘깁니다.
@@ -1023,24 +1048,19 @@
     const statusTxt = G.status || ('사진 ' + photos.length + '장' + (G.who ? ' / 전체 ' + allPhotos.length + '장' : ''));
     const pushBtn = (!on() || (shared() && !fam())) ? ''
       : '<button class="btn ghost sm pushbtn" id="galPushBtn" data-act="gal:push" aria-pressed="false" title="새 사진 알림" aria-label="새 사진 알림"><span class="pb-ic">🔔</span><span class="pb-lbl"> 알림 켜기</span></button>';
-    /* 선택 모드가 켜진 채로 잠금이 다시 걸리면(가족 화면으로 바뀌는 경우 포함) 바로 해제합니다 */
-    if (G.sel.on && !editOn()) selReset();
-    const selBtn = (!sh && editOn() && allPhotos.length && !G.sel.on)
-      ? '<button class="btn ghost sm selbtn" data-act="gal:selstart" title="여러 장 골라 장소 한 번에 바꾸기" aria-label="여러 장 선택">☑ 선택</button>'
-      : '';
-    /* ☑ 선택 중에는 사진 추가·장소 추가·설정 버튼을 감추고, 상태 줄에 고른 장수를 보여 줍니다 */
-    const toolInner = G.sel.on
-      ? '<div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' + esc2(selCount() ? (selCount() + '장 선택 — 📍 장소 변경을 누르세요') : '0장 선택 — 사진을 눌러 고르세요') + '</span></div>'
-      : '<div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' + esc2(statusTxt) + '</span></div>' +
-        (sh ? '' : '<button class="btn ghost sm" data-act="settings:open">⚙️ R2 설정</button>') +
-        pushBtn +
-        ((sh || !editOn()) ? '' : '<button class="btn ghost sm" data-act="gal:addplace" title="장소 패널 추가" aria-label="장소 패널 추가">＋ 장소</button>') +
-        selBtn +
-        '<button class="btn primary sm" data-act="gal:pick" title="사진·영상 추가" aria-label="사진·영상 추가">＋ 사진·영상</button>';
+    /* 잠금이 다시 걸리면(가족 화면으로 바뀌는 경우 포함) 골라 둔 사진·장소를 비웁니다 */
+    if (!editOn() && (selCount() || Object.keys(G.placeSel).length)) { selReset(); placePickReset(); }
+    const toolInner = '<div class="grow"><span class="lbl" id="galStatus" style="font-weight:700">' +
+      esc2(selCount() ? (selCount() + '장 선택 — 아래 📍 장소 변경을 누르세요') : statusTxt) + '</span></div>' +
+      (sh ? '' : '<button class="btn ghost sm" data-act="settings:open">⚙️ R2 설정</button>') +
+      pushBtn +
+      ((sh || !editOn()) ? '' : '<button class="btn ghost sm" data-act="gal:addplace" title="장소 패널 추가" aria-label="장소 패널 추가">＋ 장소</button>') +
+      '<button class="btn primary sm" data-act="gal:pick" title="사진·영상 추가" aria-label="사진·영상 추가">＋ 사진·영상</button>';
+    /* 고른 사진·병합할 장소 줄은 화면(body)에 따로 붙으므로, 화면을 다시 그린 뒤 상태를 다시 칠합니다 */
+    try { setTimeout(() => { paintSel(); paintPlaceBar(); }, 0); } catch (e) { }
     return '<div class="toolbar">' + toolInner + '</div>' +
       (allPhotos.length ? whoBarHtml(allPhotos) : '') +
       (hasPanels && !noMatch ? jumpBarHtml(photos) : '') +
-      (G.sel.on ? selBarHtml() : '') +
       '<div class="tabbody"><div class="card gal">' + notice + grid + '</div>' +
       /* 사진은 accept=image/* 로 두어 누르자마자 폰 갤러리(포토피커) 다중 선택이 바로 열립니다. 동영상은 🎬 보조 버튼으로 */
       '<input type="file" id="galFile" accept="image/*,video/*" multiple hidden>' +
@@ -1442,15 +1462,20 @@
     } catch (e) { toast('장소를 저장하지 못했습니다: ' + e.message, { ms: 3600 }); }
   }
 
-  /* ===================== ☑ 여러 장 골라 장소 한 번에 바꾸기 =====================
-     잠금을 푼 관리자(🔓)만 씁니다. 갤러리 툴바의 「☑ 선택」으로 들어가면 썸네일 오른쪽 위에
-     체크 동그라미가 생기고, 사진을 누를 때마다 뷰어 대신 선택이 켜집니다. 화면 아래 고정 줄에서
-     고른 장수·전체 선택/해제·📍 장소 변경·취소를 합니다. 장소 고르기는 사진 한 장짜리
+  /* ===================== ☑ 사진 골라 장소 한 번에 바꾸기 =====================
+     잠금을 푼 관리자(🔓)면 별도 「☑ 선택」 단계 없이 사진마다 체크 동그라미가 바로 보입니다.
+       · 체크를 누르면 그 사진을 고르고/풀고, 사진을 누르면 크게 보기(뷰어)가 열립니다.
+       · 한 장이라도 고르면 화면 아래에 선택 줄(#galSelBar)이 뜨고, 0장이 되면 사라집니다.
+       · 사진을 길게(모바일 380ms·마우스 200ms) 누른 채 옆으로 끌면 지나간 사진이 범위로 연속 선택됩니다.
+     선택 줄에서 고른 장수·전체 선택/해제·📍 장소 변경·취소를 합니다. 장소 고르기는 사진 한 장짜리
      「📍 장소 지정」과 같은 장소 목록(panelPlaceNames)과 직접 입력을 씁니다. */
   function selCount() { return Object.keys(G.sel.ids).length; }
   function selReset() {
-    G.sel.on = false; G.sel.ids = {};
+    G.sel.ids = {};
+    const bar = document.getElementById('galSelBar');
+    if (bar) bar.remove();
     try { document.body.classList.remove('galsel'); } catch (e) { }
+    paintBarSpace();
   }
   /* 지금 화면에 보이는 사진(등록자 필터 포함) — 전체 선택의 기준 */
   function selPool() {
@@ -1464,61 +1489,330 @@
     const keys = Object.keys(set);
     return (keys.length === 1 && keys[0] !== NO_PLACE) ? keys[0] : '';
   }
-  function selStart() {
-    if (!editOn()) { lockedToast(); return; }
-    const t = trip(); if (!t) return;
-    if (!(G.cache[t.id] || []).length) { toast('선택할 사진·영상이 없습니다'); return; }
-    G.sel.on = true; G.sel.ids = {};
-    try { document.body.classList.add('galsel'); } catch (e) { }
-    repaint();
-  }
   function selEnd() {
-    if (!G.sel.on) return;
+    if (!selCount()) return;
     selReset();
+    paintSel();
     repaint();
     try { if (T().histSyncSoon) T().histSyncSoon(); } catch (e) { }
   }
   function selToggle(id) {
-    if (!G.sel.on || !id) return;
+    if (!id || !editOn()) return;
     if (G.sel.ids[id]) delete G.sel.ids[id]; else G.sel.ids[id] = true;
     paintSel();
   }
   function selAll() {
-    if (!G.sel.on) return;
     const pool = selPool();
     const all = pool.length > 0 && pool.every(p => G.sel.ids[p.id]);
     G.sel.ids = {};
     if (!all) pool.forEach(p => { G.sel.ids[p.id] = true; });
     paintSel();
   }
-  /* 고른 장수·전체 버튼 글자·썸네일 체크만 그 자리에서 다시 칠합니다(사진을 다시 그리지 않음) */
+  /* 고른 장수·전체 버튼 글자·썸네일 체크·선택 줄만 그 자리에서 다시 칠합니다(사진을 다시 그리지 않음) */
   function paintSel() {
-    const n = selCount(), total = selPool().length;
-    const bar = document.getElementById('galSelBar');
-    if (bar) {
-      const c = bar.querySelector('.sel-n'); if (c) c.textContent = n + '장 선택';
-      const all = bar.querySelector('[data-act="gal:selall"]');
-      if (all) all.textContent = (total > 0 && n >= total) ? '전체 해제' : '전체 선택';
-      const go = bar.querySelector('[data-act="gal:selplace"]');
-      if (go) { go.disabled = n === 0; go.classList.toggle('isoff', n === 0); }
+    const n = selCount();
+    let bar = document.getElementById('galSelBar');
+    if (!n) {
+      if (bar) bar.remove();
+    } else {
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'galSelBar'; bar.className = 'selbar';
+        bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', '선택한 사진');
+        document.body.appendChild(bar);
+      }
+      bar.innerHTML = selBarHtml();
     }
+    try { document.body.classList.toggle('galsel', n > 0); } catch (e) { }
+    paintBarSpace();
     const st = document.getElementById('galStatus');
-    if (st && G.sel.on) st.textContent = n ? (n + '장 선택 — 📍 장소 변경을 누르세요') : '0장 선택 — 사진을 눌러 고르세요';
+    if (st) st.textContent = n ? (n + '장 선택') : statusText();
     Array.prototype.forEach.call(document.querySelectorAll('#view .ph'), ph => {
       const on = !!G.sel.ids[ph.dataset.id];
       ph.classList.toggle('sel', on);
-      if (ph.hasAttribute('aria-checked')) ph.setAttribute('aria-checked', on ? 'true' : 'false');
+      const ck = ph.querySelector('.selbox');
+      if (ck) ck.setAttribute('aria-checked', on ? 'true' : 'false');
     });
     try { if (T().histSyncSoon) T().histSyncSoon(); } catch (e) { }
   }
+  /* 툴바 기본 상태 글자 — 사진 장수 */
+  function statusText() {
+    const t = trip();
+    const all = t ? (G.cache[t.id] || []) : [];
+    return G.status || ('사진 ' + whoFilter(all).length + '장' + (G.who ? ' / 전체 ' + all.length + '장' : ''));
+  }
+  /* 선택 줄·장소 줄이 화면 아래에 떠 있는 만큼 본문이 가리지 않게 */
+  function paintBarSpace() {
+    const hp = !!document.getElementById('galPlaceBar');
+    const hs = !!document.getElementById('galSelBar');
+    try {
+      document.body.classList.toggle('galpick', hp);
+      document.body.style.setProperty('--galbars', String((hp ? 46 : 0) + (hs ? 54 : 0)) + 'px');
+    } catch (e) { }
+  }
   function selBarHtml() {
     const n = selCount(), total = selPool().length;
-    return '<div id="galSelBar" class="selbar" role="toolbar" aria-label="선택한 사진">' +
-      '<b class="sel-n">' + n + '장 선택</b><span class="sp"></span>' +
+    return '<b class="sel-n">' + n + '장 선택</b><span class="sp"></span>' +
       '<button type="button" class="btn ghost sm" data-act="gal:selall">' + (total > 0 && n >= total ? '전체 해제' : '전체 선택') + '</button>' +
       '<button type="button" class="btn primary sm" data-act="gal:selplace"' + (n ? '' : ' disabled') + '>📍 장소 변경</button>' +
-      '<button type="button" class="btn ghost sm selx" data-act="gal:selend" aria-label="선택 취소" title="선택 취소">✕</button></div>';
+      '<button type="button" class="btn ghost sm selx" data-act="gal:selend" aria-label="선택 취소" title="선택 취소">✕</button>';
   }
+
+  /* ===================== 🗂 장소 분류 체크 → 병합 =====================
+     잠금을 푼 관리자(🔓)면 상단 장소 칩마다 체크 동그라미가 생깁니다. 두 곳 이상 체크하면 화면 아래에
+     「병합」 버튼이 뜨고, 누르면 합칠 장소 이름을 고르거나 직접 입력하는 창이 열립니다.
+     확인하면 그 장소들에 든 사진·영상의 place 를 모두 새 이름으로 바꾸고(Worker POST /meta),
+     빈 장소 패널 목록(customPlaces)도 함께 정리합니다. */
+  function placePickReset() {
+    G.placeSel = {};
+    const bar = document.getElementById('galPlaceBar');
+    if (bar) bar.remove();
+    paintBarSpace();
+  }
+  /* 체크한 장소들에 든 사진 수(등록자 필터와 상관없이 전체) — 「기타 일정」은 그 안의 장소 사진까지 */
+  function placeSelGroups() {
+    const t = trip(); if (!t) return [];
+    return panelGroups(G.cache[t.id] || [], G.places[t.id] || []).filter(g => G.placeSel[g.place]);
+  }
+  function placeSelPhotos() {
+    const out = [];
+    placeSelGroups().forEach(g => (g.items || []).forEach(p => { if (out.indexOf(p) < 0) out.push(p); }));
+    return out;
+  }
+  function placePickToggle(place) {
+    if (!place) return;
+    if (!editOn()) { lockedToast(); return; }
+    if (G.placeSel[place]) delete G.placeSel[place]; else G.placeSel[place] = true;
+    paintPlacePick();
+  }
+  function paintPlacePick() {
+    Array.prototype.forEach.call(document.querySelectorAll('#galJumpBar .gjpick'), w => {
+      const b = w.querySelector('.gjck'); if (!b) return;
+      const on = !!G.placeSel[b.dataset.place || ''];
+      w.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    paintPlaceBar();
+  }
+  function paintPlaceBar() {
+    const names = Object.keys(G.placeSel);
+    let bar = document.getElementById('galPlaceBar');
+    if (!names.length || !editOn()) {
+      if (bar) bar.remove();
+      paintBarSpace();
+      return;
+    }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'galPlaceBar'; bar.className = 'placebar';
+      bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', '병합할 장소');
+      document.body.appendChild(bar);
+    }
+    const n = placeSelPhotos().length;
+    bar.innerHTML = '<b class="pp-n">📍 ' + names.length + '곳</b>' +
+      '<span class="pp-hint">' + (names.length >= 2 ? ('사진 ' + n + '장') : '한 곳 더 고르면 병합') + '</span>' +
+      '<span class="sp"></span>' +
+      (names.length >= 2 ? '<button type="button" class="btn primary sm" data-act="gal:merge">🗂 병합</button>' : '') +
+      '<button type="button" class="btn ghost sm selx" data-act="gal:placeckclear" aria-label="장소 선택 해제" title="장소 선택 해제">✕</button>';
+    paintBarSpace();
+  }
+  /* 기본 이름 — 고른 장소 중 사진이 가장 많은 곳(「위치 미분류」보다는 실제 장소 이름) */
+  function mergeDefaultName(groups) {
+    /* 기본 이름 — 고른 장소 중 사진이 가장 많은 실제 장소 이름(「기타 일정」·「위치 미분류」는 이름으로 쓰지 않음) */
+    const named = groups.filter(g => g.place && !reservedPlace(g.place));
+    const pool = named.length ? named : groups;
+    return pool.slice().sort((a, b) => (b.items.length || 0) - (a.items.length || 0))[0].place || '';
+  }
+  function openMerge() {
+    const t = trip(); if (!t) return;
+    if (!editOn()) { lockedToast(); return; }
+    const groups = placeSelGroups();
+    if (groups.length < 2) { toast('장소를 2곳 이상 골라 주세요'); return; }
+    const total = placeSelPhotos().length;
+    const def = mergeDefaultName(groups);
+    const layer = document.getElementById('layer');
+    layer.innerHTML = '<div class="mask"><div class="psheet merge">' +
+      '<div class="cshead"><b>🗂 장소 병합</b><span class="sp"></span><button data-act="gal:mclose" aria-label="닫기">✕</button></div>' +
+      '<div class="csbody">' +
+      '<div class="pnote">고른 장소 <b>' + groups.length + '곳</b>의 사진·영상 <b>' + total + '장</b>을 하나로 합칩니다.<br>합친 뒤에 쓸 장소 이름을 골라 주세요.</div>' +
+      '<div class="cchips wrap">' + groups.map(g =>
+        '<button class="cchip' + (g.place === def ? ' on' : '') + '" data-act="gal:mpick" data-place="' + esc2(g.place) + '">' + esc2(g.place) + ' <span class="gj-n">' + (g.items.length || 0) + '</span></button>').join('') + '</div>' +
+      '<div class="csrow"><input class="cplace" maxlength="60" placeholder="합칠 장소 이름" value="' + esc2(def) + '" enterkeyhint="done"></div>' +
+      '<div class="csrow end"><button class="btn ghost" data-act="gal:mclose">취소</button>' +
+      '<button class="btn primary" data-act="gal:msave">병합</button></div>' +
+      '</div></div></div>';
+    document.body.style.overflow = 'hidden'; document.body.classList.add('has-modal');
+    const inp = layer.querySelector('.cplace');
+    if (inp) {
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); applyMerge(inp.value); } });
+      try { inp.focus(); inp.select(); } catch (e) { }
+    }
+  }
+  function closeMerge() {
+    document.getElementById('layer').innerHTML = '';
+    document.body.style.overflow = ''; document.body.classList.remove('has-modal');
+  }
+  /* 병합 실행 — 고른 장소마다 그 장소 사진의 place 를 새 이름으로 옮깁니다.
+     · 이름이 있는 장소 → POST /meta { oldPlace, newPlace } 한 번(사진·빈 패널 목록이 함께 정리됩니다)
+     · 「위치 미분류」 → 사진 key 들을 POST /meta { keys, place } 로 옮깁니다(사진의 place 가 빈 값이라 oldPlace 로는 못 찾습니다) */
+  /* 병합 실행 — 고른 장소마다 그 장소 사진의 place 를 새 이름으로 옮깁니다.
+     · 이름이 있는 장소 → POST /meta { oldPlace, newPlace } 한 번(사진·빈 판넼 목록이 함께 정리됩니다)
+     · 「위치 미분류」 → 사진 key 들을 POST /meta { keys, place } 로 옮깁니다(사진의 place 가 빈 값이라 oldPlace 로는 못 찾습니다)
+     · 「기타 일정」 → 그 안에 모인 1~4장짜리 장소들을 하나씩 옮깁니다 */
+  async function applyMerge(name) {
+    const t = trip(); if (!t) return;
+    if (!editOn()) { lockedToast(); return; }
+    const target = String(name || '').trim().slice(0, 60);
+    if (!target) { toast('합칠 장소 이름을 입력해 주세요'); return; }
+    if (target === MISC_PLACE) { toast('「' + MISC_PLACE + '」은 묶음 패널 이름입니다 — 다른 장소 이름을 써 주세요', { ms: 3200 }); return; }
+    const groups = placeSelGroups();
+    if (groups.length < 2) { toast('장소를 2곳 이상 골라 주세요'); return; }
+    const all = G.cache[t.id] || [];
+    /* 실제로 옮길 장소 이름 목록 — 「기타 일정」은 안의 장소들로 풀어서 */
+    const moves = [];
+    const seen = {};
+    const addMove = nm => {
+      const n = String(nm || '').trim();
+      if (!n || n === target || seen[n]) return;
+      seen[n] = 1; moves.push(n);
+    };
+    groups.forEach(g => {
+      if (g.misc) { (g.places || []).forEach(addMove); return; }
+      if (g.place !== NO_PLACE) addMove(g.place);
+    });
+    const noPlaceOn = groups.some(g => g.place === NO_PLACE);
+    const noPlaceItems = noPlaceOn ? (all.filter(p => placeOf(p) === NO_PLACE)) : [];
+    const btn = document.querySelector('#layer .psheet.merge [data-act="gal:msave"]');
+    if (btn) { btn.disabled = true; btn.textContent = '합치는 중…'; }
+    let moved = 0, last = null;
+    try {
+      if (on()) {
+        const custom = G.places[t.id] || [];
+        for (const nm of moves) {
+          const count = all.filter(p => placeOf(p) === nm).length;
+          /* 사진이 있거나 빈 패널로 만들어 둔 장소만 서버에 보냅니다 */
+          if (!count && custom.indexOf(nm) < 0) continue;
+          last = await postJson(metaUrl(t.id), { oldPlace: nm, newPlace: target });
+          moved += count;
+        }
+        if (noPlaceItems.length) {
+          last = await postJson(metaUrl(t.id), { keys: noPlaceItems.map(p => p.key || p.id), place: target });
+          moved += noPlaceItems.length;
+        }
+        /* 사진이 한 장도 없는 빈 패널끼리 합칠 때 — 새 이름 패널을 만들어 둡니다 */
+        if (!last) last = await postJson(metaUrl(t.id), { addPlace: target });
+      } else {
+        /* R2 없이 이 기기에만 쓰는 경우 — IndexedDB 의 사진 장소를 바꿉니다 */
+        for (const p of all) {
+          const k = placeOf(p);
+          if (groups.some(g => g.place === k || (g.misc && (g.places || []).indexOf(k) >= 0))) {
+            const db = await idbGet(p.id);
+            if (db) { db.place = target; await idbPut(db); }
+            moved++;
+          }
+        }
+      }
+      groups.forEach(g => (g.items || []).forEach(p => { p.place = target; }));
+      /* 화면의 빈 패널 목록도 새 상태에 맞춥니다 */
+      if (last && Array.isArray(last.customPlaces)) G.places[t.id] = last.customPlaces.slice(0, 200);
+      else {
+        const old = [];
+        groups.forEach(g => { old.push(g.place); (g.places || []).forEach(n => old.push(n)); });
+        const cur = (G.places[t.id] || []).map(n => (old.indexOf(n) >= 0 ? target : n)).filter((n, i, a) => a.indexOf(n) === i);
+        G.places[t.id] = cur;
+        if (!on()) saveLocalPlaces(t.id, cur);
+      }
+      placePickReset();
+      closeMerge();
+      repaint();
+      toast('장소 ' + groups.length + '곳 · 사진 ' + moved + '장을 「' + target + '」로 합쳤습니다', { ms: 3000 });
+      try { if (T().histSyncSoon) T().histSyncSoon(); } catch (e) { }
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.textContent = '병합'; }
+      toast('장소를 합치지 못했습니다: ' + e.message, { ms: 4000 });
+    }
+  }
+  /* ===================== ✋ 꾹 눌러 끌어 연속 선택 =====================
+     잠금을 푼 화면에서 사진을 꾹 누르고(모바일 380ms·마우스 200ms) 손가락을 떼지 않은 채 옆으로 끌면
+     처음 누른 사진부터 지금 손가락이 닿은 사진까지가 한 번에 골라집니다(범위 선택 — 빨리 끌어도 중간 사진이 빠지지 않음).
+     · 누른 채 10px 넘게 움직이면 일반 스크롤로 보고 연속 선택을 시작하지 않습니다.
+     · 시작한 뒤에는 touchmove 를 막아 화면이 스크롤되지 않고, 손을 떼면 고른 결과만 남깁니다.
+     · 시작 사진이 이미 골라져 있었으면 같은 범위를 도리어 풉니다.
+     · 끝난 직후의 click(뷰어 열기)은 G.dragSuppress 로 막습니다. */
+  const DRAG = { armed: false, on: false, pid: null, x: 0, y: 0, lx: 0, ly: 0, idx: -1, mode: 'add', base: null, timer: 0, raf: 0 };
+  /* 화면에 실제로 보이는 썸네일만, 화면에 그려진 순서대로 */
+  function phOrder() {
+    const out = [];
+    Array.prototype.forEach.call(document.querySelectorAll('#view .galpanel .ph'), el => {
+      if (!el.getClientRects().length) return;      /* 접힌 패널·필터로 가려진 사진은 빼고 */
+      out.push({ id: el.dataset.id, el: el });
+    });
+    return out;
+  }
+  function dragIndex(id) {
+    const order = phOrder();
+    for (let i = 0; i < order.length; i++) if (order[i].id === id) return i;
+    return -1;
+  }
+  function dragHit(x, y) {
+    let el = null;
+    try { el = document.elementFromPoint(x, y); } catch (e) { el = null; }
+    const ph = el && el.closest ? el.closest('#view .galpanel .ph') : null;
+    return ph ? dragIndex(ph.dataset.id) : -1;
+  }
+  function dragBegin() {
+    const order = phOrder();
+    if (DRAG.idx < 0 || !order[DRAG.idx]) return;
+    DRAG.on = true;
+    /* 시작 사진이 골라져 있었으면 풀기, 아니면 고르기 */
+    DRAG.mode = G.sel.ids[order[DRAG.idx].id] ? 'remove' : 'add';
+    DRAG.base = Object.assign({}, G.sel.ids);
+    try { document.body.classList.add('galdrag'); } catch (e) { }
+    try { if (navigator.vibrate) navigator.vibrate(20); } catch (e) { }
+    dragPaint(DRAG.idx);
+    dragTick();
+  }
+  function dragPaint(toIdx) {
+    const order = phOrder();
+    if (!order.length) return;
+    const a = Math.max(0, Math.min(DRAG.idx, toIdx));
+    const b = Math.min(order.length - 1, Math.max(DRAG.idx, toIdx));
+    const ids = {};
+    order.forEach((o, i) => {
+      const v = (i >= a && i <= b) ? (DRAG.mode === 'add') : !!DRAG.base[o.id];
+      if (v) ids[o.id] = true;
+    });
+    G.sel.ids = ids;
+    paintSel();
+  }
+  /* 손가락이 화면 가장자리에 닿으면 그 방향으로 조금씩 스크롤하며 계속 고릅니다 */
+  function dragTick() {
+    DRAG.raf = 0;
+    if (!DRAG.on) return;
+    const H = window.innerHeight, m = 88;
+    let dy = 0;
+    if (DRAG.ly && DRAG.ly < m) dy = -Math.ceil((m - DRAG.ly) / 7);
+    else if (DRAG.ly && DRAG.ly > H - m) dy = Math.ceil((DRAG.ly - (H - m)) / 7);
+    if (dy) {
+      try { window.scrollBy(0, dy); } catch (e) { }
+      const i = dragHit(DRAG.lx, DRAG.ly);
+      if (i >= 0) dragPaint(i);
+    }
+    DRAG.raf = requestAnimationFrame(dragTick);
+  }
+  function dragAbort() {
+    clearTimeout(DRAG.timer); DRAG.timer = 0;
+    DRAG.armed = false; DRAG.pid = null; DRAG.idx = -1;
+  }
+  function dragEnd() {
+    const was = DRAG.on;
+    dragAbort();
+    DRAG.on = false; DRAG.base = null;
+    if (DRAG.raf) { try { cancelAnimationFrame(DRAG.raf); } catch (e) { } DRAG.raf = 0; }
+    try { document.body.classList.remove('galdrag'); } catch (e) { }
+    if (was) G.dragSuppress = Date.now();
+  }
+
   /* 📍 선택 사진 장소 변경 — 사진 한 장짜리 장소 지정과 같은 목록·직접 입력 */
   function openBulkPlace() {
     const t = trip(); if (!t) return;
@@ -1799,6 +2093,51 @@
     window.addEventListener('resize', syncStickyTop);
     window.addEventListener('orientationchange', syncStickyTop);
 
+    /* ✋ 꾹 눌러 끌어 연속 선택 — 썸네일 위에서만 동작합니다(잠금 해제 상태) */
+    document.addEventListener('pointerdown', e => {
+      const tgt = e.target;
+      if (!tgt || !tgt.closest) return;
+      const ph = tgt.closest('#view .galpanel .ph');
+      if (!ph || !editOn()) return;
+      /* 체크·삭제 버튼은 그 버튼이 직접 처리합니다 */
+      if (tgt.closest('[data-act="gal:selck"], [data-act="gal:del"]')) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      DRAG.armed = true; DRAG.on = false; DRAG.pid = e.pointerId;
+      DRAG.x = DRAG.lx = e.clientX; DRAG.y = DRAG.ly = e.clientY;
+      DRAG.idx = dragIndex(ph.dataset.id);
+      clearTimeout(DRAG.timer);
+      DRAG.timer = setTimeout(() => { if (DRAG.armed) dragBegin(); }, e.pointerType === 'mouse' ? 200 : 380);
+    }, true);
+    document.addEventListener('pointermove', e => {
+      if (DRAG.pid == null || e.pointerId !== DRAG.pid) return;
+      DRAG.lx = e.clientX; DRAG.ly = e.clientY;
+      if (!DRAG.on) {
+        /* 꾹 누르기 전에 손가락이 움직이면 일반 스크롤로 보고 연속 선택을 시작하지 않습니다 */
+        if (DRAG.armed && (Math.abs(e.clientX - DRAG.x) > 10 || Math.abs(e.clientY - DRAG.y) > 10)) dragAbort();
+        return;
+      }
+      const i = dragHit(e.clientX, e.clientY);
+      if (i >= 0) dragPaint(i);
+    }, true);
+    /* 끌고 있는 동안에는 화면이 스크롤되지 않게 — 터치는 pointermove 의 preventDefault 로는 막히지 않습니다 */
+    document.addEventListener('touchmove', e => {
+      if (!DRAG.on) return;
+      if (e.cancelable) e.preventDefault();
+      const t = e.touches && e.touches[0];
+      if (!t) return;
+      DRAG.lx = t.clientX; DRAG.ly = t.clientY;
+      const i = dragHit(t.clientX, t.clientY);
+      if (i >= 0) dragPaint(i);
+    }, { passive: false, capture: true });
+    document.addEventListener('pointerup', e => { if (DRAG.pid != null && e.pointerId === DRAG.pid) dragEnd(); }, true);
+    document.addEventListener('pointercancel', e => { if (DRAG.pid != null && e.pointerId === DRAG.pid) dragEnd(); }, true);
+    /* 길게 누르면 뜨는 브라우저 메뉴(이미지 저장)도 막습니다 */
+    document.addEventListener('contextmenu', e => {
+      if (!DRAG.on && !DRAG.armed) return;
+      const ph = e.target && e.target.closest ? e.target.closest('#view .galpanel .ph') : null;
+      if (ph) e.preventDefault();
+    }, true);
+
     document.addEventListener('keydown', e => {
       if (!G.viewer) return;
       /* 시트의 입력창에 타이핑 중에는 사진 넘기기·닫기 키를 가로채지 않습니다 */
@@ -1822,7 +2161,8 @@
     'gal:comments', 'gal:cclose', 'gal:cwho', 'gal:csend', 'gal:cdel', 'gal:place', 'gal:psave', 'gal:pset', 'gal:pclear',
     'gal:rename', 'gal:rclose', 'gal:rsave', 'gal:rmplace', 'gal:addplace', 'gal:addsave', 'gal:addset', 'gal:solo', 'gal:toggle',
     'gal:who', 'gal:mywho', 'gal:whopickset', 'gal:whopickclose', 'gal:whoedit', 'gal:whoset', 'gal:push',
-    'gal:selstart', 'gal:selend', 'gal:selall', 'gal:selplace', 'gal:bsclose', 'gal:bset', 'gal:bssave', 'gal:bsclear'];
+    'gal:selck', 'gal:selend', 'gal:selall', 'gal:selplace', 'gal:bsclose', 'gal:bset', 'gal:bssave', 'gal:bsclear',
+    'gal:placeck', 'gal:placeckclear', 'gal:merge', 'gal:mclose', 'gal:mpick', 'gal:msave'];
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
@@ -1833,8 +2173,25 @@
     e.preventDefault(); e.stopPropagation();
     const t = trip();
     if (a === 'gal:pick') { pickFiles(); }
-    else if (a === 'gal:view') { if (G.sel.on) selToggle(el.dataset.id); else if (t) openViewer(t, el.dataset.id); }
-    else if (a === 'gal:selstart') { selStart(); }
+    else if (a === 'gal:view') {
+      /* 방금 꾹 눌러 끌어 고른 손가락·마우스면 뷰어가 열리지 않게 */
+      if (G.dragSuppress && Date.now() - G.dragSuppress < 700) return;
+      if (t) openViewer(t, el.dataset.id);
+    }
+    else if (a === 'gal:selck') { selToggle(el.dataset.id); }
+    else if (a === 'gal:placeck') { placePickToggle(el.dataset.place || ''); }
+    else if (a === 'gal:placeckclear') { placePickReset(); repaint(); }
+    else if (a === 'gal:merge') { openMerge(); }
+    else if (a === 'gal:mclose') { closeMerge(); }
+    else if (a === 'gal:mpick') {
+      const inp = document.querySelector('#layer .psheet.merge .cplace');
+      if (inp) inp.value = el.dataset.place || '';
+      Array.prototype.forEach.call(document.querySelectorAll('#layer .psheet.merge .cchip'), b => b.classList.toggle('on', b === el));
+    }
+    else if (a === 'gal:msave') {
+      const inp = document.querySelector('#layer .psheet.merge .cplace');
+      applyMerge(inp ? inp.value : '');
+    }
     else if (a === 'gal:selend') { selEnd(); }
     else if (a === 'gal:selall') { selAll(); }
     else if (a === 'gal:selplace') { openBulkPlace(); }
@@ -1860,11 +2217,10 @@
       Array.prototype.forEach.call(document.querySelectorAll('#layer .viewer .csheet .cchip'), b => b.classList.toggle('on', b === el));
     }
     else if (a === 'gal:who') {
-      /* 등록자 칩 — 누르면 그 사람 사진만, 한 번 더 누르면 전체.
-         ☑ 선택 중에 필터를 바꾸면 화면에 안 보이는 사진이 선택에 남지 않게 선택을 비웁니다. */
+      /* ☑ 사진을 골라 둔 채 등록자 필터를 바꾸면 화면에 안 보이는 사진이 선택에 남지 않게 선택을 비웁니다. */
       const who = el.dataset.who || '';
       G.who = (G.who === who) ? '' : who;
-      if (G.sel.on) G.sel.ids = {};
+      if (selCount()) selReset();
       /* 필터를 걸면 그 사람 사진이 바로 보이게 모든 패널을 펼칩니다 */
       if (G.who && t) { const st = uiState(t); st.mode = 'all'; st.solo = ''; st.closed = {}; }
       repaint();
@@ -1933,12 +2289,15 @@
     paintPanels: paintPanels,
     resetPanels: resetPanels,
     syncStickyTop: syncStickyTop,
-    /* ☑ 다중선택 — app.js 의 폰 뒤로가기(popstate)가 이 상태를 보고 한 단계씩 닫습니다 */
-    selOn: function () { return !!G.sel.on; },
+    /* ☑ 사진 고르기 — 고른 사진이 있으면 app.js 의 폰 뒤로가기가 먼저 선택을 풉습니다 */
+    selOn: function () { return selCount() > 0; },
     selEnd: function () { selEnd(); },
     /* 화면을 다시 그리는 중(탭 이동·여행 닫기)에는 다시 그리지 않고 선택 상태만 정리 */
-    selQuit: function () { selReset(); },
+    selQuit: function () { selReset(); placePickReset(); },
     selCount: selCount,
+    /* 🗂 장소 병합 — 테스트·검증용 */
+    placePick: function () { return Object.keys(G.placeSel); },
+    selIds: function () { return Object.keys(G.sel.ids); },
     /* 📱 뒤로가기 한 번으로 갤러리의 가장 위 레이어를 닫기 — 닫았으면 true */
     backClose: function () {
       if (document.querySelector('#layer .viewer .csheet')) { closeSheets(); return true; }

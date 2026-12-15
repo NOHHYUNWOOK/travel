@@ -4,9 +4,10 @@
   1. 썸네일 카드에 등록자 배지(.ubdg)가 없고, 크게 보는 뷰어 상단(.vwho)에만 등록자가 남음
   2. 📷 등록자 바(#galWhoBar)가 스크롤해도 탭 줄 바로 아래에 상단 고정(sticky) — 탭 줄 → 등록자 바 →
      📍 장소 바로가기 줄 세 줄이 겹치지 않고 차례로 붙음(top 오프셋 = 실제 높이 합)
-  3. ☑ 선택 — 관리자 잠금해제(🔓)에서만 생기고, 잠금·가족(?family=)·공유(?share=)에서는 없음.
-     선택 모드에서 썸네일에 체크 동그라미(.selbox)가 뜨고, 사진을 누르면 뷰어 대신 선택이 토글되며,
-     하단 고정 줄(#galSelBar)에 고른 장수·전체 선택/해제·📍 장소 변경·✕ 취소가 나옴
+  3. 사진 고르기 — 관리자 잠금해제(🔓)에서만 썸네일 왼쪽 위에 체크 동그라미(.selbox)가 바로 보이고,
+     잠금·가족(?family=)·공유(?share=)에서는 없음. 「☑ 선택」 같은 별도 단계는 없어졌고,
+     체크를 누르면 그 사진이 골라지며(사진 자체를 누르면 뷰어), 한 장이라도 고르면
+     하단 고정 줄(#galSelBar)에 고른 장수·전체 선택/해제·📍 장소 변경·✕ 선택 해제가 뜸
   4. 📍 장소 변경 — 고른 사진 전부를 POST /meta { keys:[...], place } 한 번으로 바꾸고,
      패널·장소 바로가기 카운트(5장 미만 「기타 일정」 규칙 포함)가 즉시 갱신됨.
      새 장소 이름 직접 입력 · 「위치 미분류로」도 함께 동작
@@ -337,28 +338,25 @@ def run(pw, out):
     page.evaluate("() => window.scrollTo(0, 0)")
     page.wait_for_timeout(300)
 
-    # ── ③ 잠금 상태에서는 ☑ 선택 없음 ────────────────────────────────────
+    # ── ③ 잠금 상태에서는 체크 동그라미 없음 ─────────────────────────────
     out["잠금 상태 선택 버튼"] = sel_state(page)
 
-    # 잠금 해제 → ☑ 선택
+    # 잠금 해제 — ☑ 선택 버튼 없이 사진마다 체크가 바로 보입니다
     page.click('[data-act="tab:lock"]')
-    page.wait_for_timeout(400)
-    out["잠금 해제 선택 버튼"] = sel_state(page)
-    page.click('[data-act="gal:selstart"]')
     page.wait_for_timeout(450)
-    out["선택 시작"] = sel_state(page)
+    out["잠금 해제 선택 버튼"] = sel_state(page)
     page.wait_for_timeout(200)
-    out["선택 시작 뒤로가기 깊이"] = depth(page)
+    out["잠금 해제 뒤로가기 깊이"] = depth(page)
     page.screenshot(path=os.path.join(SHOTS, "travel-select-mode-390.png"))
 
-    # ── ④ 사진 누르면 뷰어 대신 선택 토글 · 전체 선택/해제 ─────────────────
-    page.click('.ph[data-id="t1/photo7.svg"]')
+    # ── ④ 체크를 누르면 선택 토글 · 전체 선택/해제 ─────────────────────────
+    page.click('.ph[data-id="t1/photo7.svg"] .selbox')
     page.wait_for_timeout(200)
     out["1장 선택"] = sel_state(page)
-    page.click('.ph[data-id="t1/photo8.svg"]')
+    page.click('.ph[data-id="t1/photo8.svg"] .selbox')
     page.wait_for_timeout(200)
     out["2장 선택"] = sel_state(page)
-    page.click('.ph[data-id="t1/photo7.svg"]')     # 다시 누르면 해제
+    page.click('.ph[data-id="t1/photo7.svg"] .selbox')     # 다시 누르면 해제
     page.wait_for_timeout(200)
     out["한 장 해제"] = sel_state(page)
     # 선택 줄 레이아웃 — 390px 에서 버튼이 겹치거나 화면 밖으로 나가지 않아야 함
@@ -386,8 +384,8 @@ def run(pw, out):
     out["전체 해제"] = sel_state(page)
 
     # ── ⑤ 2장 골라 📍 장소 변경 → POST /meta {keys, place} 1회 ───────────────
-    page.click('.ph[data-id="t1/photo7.svg"]')
-    page.click('.ph[data-id="t1/photo8.svg"]')
+    page.click('.ph[data-id="t1/photo7.svg"] .selbox')
+    page.click('.ph[data-id="t1/photo8.svg"] .selbox')
     page.wait_for_timeout(250)
     page.click('[data-act="gal:selplace"]')
     page.wait_for_selector('#layer .psheet', timeout=4000)
@@ -410,11 +408,9 @@ def run(pw, out):
     page.screenshot(path=os.path.join(SHOTS, "travel-select-bulk-done-390.png"))
 
     # ── ⑥ 새 장소 이름 직접 입력 · 「위치 미분류로」 ─────────────────────────
-    #   장소를 바꾸면 선택은 끝나므로, 다음 선택은 ☑ 선택으로 다시 들어갑니다
-    page.click('[data-act="gal:selstart"]')
-    page.wait_for_timeout(350)
-    page.click('.ph[data-id="t1/clip3.mp4"]')
-    page.wait_for_timeout(200)
+    #   장소를 바꾸면 선택은 끝나므로, 다음 사진은 체크를 다시 눌러 고릅니다
+    page.click('.ph[data-id="t1/clip3.mp4"] .selbox')
+    page.wait_for_timeout(250)
     page.click('[data-act="gal:selplace"]')
     page.wait_for_selector('#layer .psheet', timeout=4000)
     page.fill('#layer .psheet .cplace', '신설 주차장')
@@ -423,10 +419,8 @@ def run(pw, out):
     out["새 장소 입력"] = {"meta": META["places"].get("t1/clip3.mp4", {}).get("place"),
                         "panels": panels(page), "chips": chips(page),
                         "groups": page.evaluate("() => window.TravelGallery.groups()")}
-    page.click('[data-act="gal:selstart"]')
-    page.wait_for_timeout(350)
-    page.click('.ph[data-id="t1/photo9.svg"]')
-    page.wait_for_timeout(200)
+    page.click('.ph[data-id="t1/photo9.svg"] .selbox')
+    page.wait_for_timeout(250)
     page.click('[data-act="gal:selplace"]')
     page.wait_for_selector('#layer .psheet', timeout=4000)
     page.click('#layer .psheet [data-act="gal:bsclear"]')
@@ -434,11 +428,9 @@ def run(pw, out):
     out["위치 미분류로"] = {"meta": META["places"].get("t1/photo9.svg", {}).get("place"),
                         "panels": panels(page)}
 
-    # ── ⑦ ✕ 취소 — 선택 모드만 닫히고 사진·삭제 버튼이 돌아옴 ───────────────
-    page.click('[data-act="gal:selstart"]')
-    page.wait_for_timeout(350)
-    page.click('.ph[data-id="t1/photo2.svg"]')
-    page.wait_for_timeout(200)
+    # ── ⑦ ✕ 선택 해제 — 체크·삭제 버튼은 그대로 ──────────────────────────
+    page.click('.ph[data-id="t1/photo2.svg"] .selbox')
+    page.wait_for_timeout(250)
     page.click('#galSelBar [data-act="gal:selend"]')
     page.wait_for_timeout(450)
     out["선택 취소"] = sel_state(page)
@@ -481,10 +473,8 @@ def run(pw, out):
                          "tab": page.evaluate("() => window.__travel.UI.tab")}
 
     # ── ⑩ 다중선택도 뒤로가기로 닫힘 ─────────────────────────────────────
-    page.click('[data-act="gal:selstart"]')
-    page.wait_for_timeout(400)
-    page.click('.ph[data-id="t1/photo3.svg"]')
-    page.wait_for_timeout(200)
+    page.click('.ph[data-id="t1/photo3.svg"] .selbox')
+    page.wait_for_timeout(250)
     d_sel = depth(page)
     page.go_back()
     page.wait_for_timeout(500)
@@ -613,14 +603,16 @@ def main():
         "세 줄 겹침 없음 · 화면 안": st1["who"]["top"] >= st1["tab"]["bottom"] - 1
             and st1["jump"]["bottom"] <= st1["vh"] and st1["jump"]["h"] > 20,
         "--whobar-h 가 실제 높이": st1["whobarH"].replace("px", "").strip() == str(st1["who"]["h"]),
-        "잠금 상태 — ☑ 선택 없음": sel0["startBtn"] is False and sel0["bar"] is False,
-        "잠금 해제 — ☑ 선택 버튼 생김": sel1["startBtn"] is True,
-        "선택 모드 — 체크 동그라미·✕ 삭제 감춤·＋ 사진 감춤": s1["bar"] and s1["selmode"] == 10
-            and s1["selboxShown"] == 10 and s1["delBtns"] == 0
-            and "＋ 사진·영상" not in s1["toolbar"] and s1["galsel"],
-        "사진을 누르면 뷰어 대신 선택(1장 → 2장)": s1["viewer"] is False and s1["count"] == "1장 선택"
+        "잠금 상태 — 체크·선택줄 없음": sel0["startBtn"] is False and sel0["bar"] is False
+            and sel0["selmode"] == 0 and sel0["selboxShown"] == 0,
+        "잠금 해제 — ☑ 선택 버튼 없이 체크가 바로 보임": sel1["startBtn"] is False
+            and sel1["selmode"] == 10 and sel1["selboxShown"] == 10 and sel1["bar"] is False,
+        "체크를 누르면 선택 — ✕ 삭제·＋ 사진 버튼도 그대로": s1["bar"] is True and s1["selmode"] == 10
+            and s1["selboxShown"] == 10 and s1["delBtns"] == 10
+            and "＋ 사진·영상" in s1["toolbar"] and s1["galsel"],
+        "체크로 선택(1장 → 2장) · 뷰어 안 열림": s1["viewer"] is False and s1["count"] == "1장 선택"
             and s2["count"] == "2장 선택" and s2["picked"] == ["t1/photo7.svg", "t1/photo8.svg"],
-        "같은 사진을 다시 누르면 선택 해제": s3["count"] == "1장 선택" and s3["picked"] == ["t1/photo8.svg"],
+        "같은 체크를 다시 누르면 선택 해제": s3["count"] == "1장 선택" and s3["picked"] == ["t1/photo8.svg"],
         "선택 줄 — 390px 한 줄·안 겹침·화면 안": out["선택 줄 레이아웃"]["ok"]
             and not out["선택 줄 레이아웃"]["overlap"]
             and not out["선택 줄 레이아웃"]["overflowLeft"] and not out["선택 줄 레이아웃"]["overflowRight"]
@@ -628,8 +620,8 @@ def main():
             and "📍 장소 변경" in out["선택 줄 레이아웃"]["texts"],
         "전체 선택 → 10장 · 버튼이 전체 해제로": sall["count"] == "10장 선택" and sall["allLabel"] == "전체 해제"
             and len(sall["picked"]) == 10,
-        "전체 해제 → 0장 · 📍 장소 변경 잠김": snone["count"] == "0장 선택" and snone["goDisabled"] is True
-            and snone["picked"] == [],
+        "전체 해제 → 0장 · 선택 줄이 사라짐": snone["bar"] is False and snone["goDisabled"] is None
+            and snone["picked"] == [] and snone["galsel"] is False,
         "장소 변경 시트 — 고른 장수·장소 칩·직접 입력": "📍 장소 변경" in sheet["head"]
             and "2장" in sheet["note"] and "하이원 리조트" in sheet["chips"]
             and sheet["clear"] is True,
@@ -649,8 +641,8 @@ def main():
             and any("기타 일정" in c and "(총 2)" in c for c in newp["chips"]),
         "「위치 미분류로」 — 장소 비우기": clear["meta"] == ""
             and {p["place"]: p["count"] for p in clear["panels"]}.get("위치 미분류", 0) >= 1,
-        "✕ 취소 — 선택 모드만 닫힘 · 삭제 버튼 복귀": cancel["bar"] is False and cancel["selmode"] == 0
-            and cancel["delBtns"] == 10 and cancel["startBtn"] is True,
+        "✕ 선택 해제 — 체크·삭제 버튼은 그대로": cancel["bar"] is False and cancel["selmode"] == 10
+            and cancel["delBtns"] == 10 and cancel["startBtn"] is False,
         "뷰어 열면 뒤로가기 항목 2(갤러리 탭 + 뷰어)": out["뷰어 열림 깊이"] == 2,
         "뒤로가기 → 뷰어만 닫히고 갤러리 탭 유지": v1["viewer"]["open"] is False and v1["depth"] == 1
             and v1["tab"] == "gallery",
@@ -661,7 +653,7 @@ def main():
             and b2["tab"] == "gallery",
         "⚙️ 설정 모달 — 깊이 2 · 뒤로가기로 닫힘": md == 2 and mb["modal"] is False and mb["depth"] == 1
             and mb["tab"] == "gallery",
-        "☑ 선택 — 뒤로가기로 선택 모드만 닫힘": sb["before"] == 2 and sb["sel"]["bar"] is False
+        "고른 사진 — 뒤로가기로 선택만 풀림": sb["before"] == 2 and sb["sel"]["bar"] is False
             and sb["depth"] == 1 and sb["tab"] == "gallery",
         "다른 탭(주차) — 뒤로가기 항목 1": t1["depth"] == 1 and t1["tab"] == "park",
         "뒤로가기 → 직전 탭(갤러리)": t2["tab"] == "gallery" and t2["depth"] == 1,
