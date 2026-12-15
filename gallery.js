@@ -1860,9 +1860,11 @@
       Array.prototype.forEach.call(document.querySelectorAll('#layer .viewer .csheet .cchip'), b => b.classList.toggle('on', b === el));
     }
     else if (a === 'gal:who') {
-      /* 등록자 칩 — 누르면 그 사람 사진만, 한 번 더 누르면 전체 */
+      /* 등록자 칩 — 누르면 그 사람 사진만, 한 번 더 누르면 전체.
+         ☑ 선택 중에 필터를 바꾸면 화면에 안 보이는 사진이 선택에 남지 않게 선택을 비웁니다. */
       const who = el.dataset.who || '';
       G.who = (G.who === who) ? '' : who;
+      if (G.sel.on) G.sel.ids = {};
       /* 필터를 걸면 그 사람 사진이 바로 보이게 모든 패널을 펼칩니다 */
       if (G.who && t) { const st = uiState(t); st.mode = 'all'; st.solo = ''; st.closed = {}; }
       repaint();
