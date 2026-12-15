@@ -151,6 +151,16 @@ def route_handler(route):
         route.fulfill(status=200, headers=headers, body=json.dumps(
             {"ok": True, "keys": keys, "customPlaces": META["customPlaces"]}, ensure_ascii=False))
         return
+    if "/object" in url and method == "DELETE":
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        key = (q.get("key") or [""])[0]
+        for i, it in enumerate(list(ITEMS)):
+            if it["key"] == key:
+                ITEMS.pop(i)
+                break
+        META["places"].pop(key, None)
+        route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True}))
+        return
     if "/comment" in url and method == "POST":
         route.fulfill(status=200, headers=headers, body=json.dumps({"ok": True, "comment": {}, "comments": []}))
         return
@@ -223,6 +233,7 @@ def pick_state(page):
       const phs = Array.from(document.querySelectorAll('#view .ph'));
       const vis = e => getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0;
       return {
+        ph: phs.length,
         selbox: phs.filter(p => { const s = p.querySelector('.selbox'); return s && vis(s); }).length,
         selmode: document.querySelectorAll('.ph.selmode').length,
         del: document.querySelectorAll('.grid3 .ph .del').length,
@@ -448,6 +459,14 @@ def run(pw, out):
                      "toast": toast_text(page), "state": pick_state(page)}
     page.screenshot(path=os.path.join(SHOTS, "travel-merge-all-390.png"))
 
+    # ── ⑦-2 고른 사진을 ✕ 로 지우면 선택에서도 빠지고 장수가 맞음 ─────────
+    page.click('.ph[data-id="t1/photo9.svg"] .selbox')
+    page.wait_for_timeout(220)
+    out["지우기 전"] = pick_state(page)
+    page.click('.ph[data-id="t1/photo9.svg"] .del')
+    page.wait_for_timeout(1200)
+    out["지운 뒤"] = pick_state(page)
+
     # ── ⑧ 잠금을 다시 걸면 체크·병합 줄이 사라짐 ───────────────────────────
     page.click('#galJumpBar .gjck[data-place="정선 아리랑시장"]')
     page.wait_for_timeout(200)
@@ -559,6 +578,9 @@ def main():
             and len(m2["meta"]) == 10 and p2_panels.get("정선 여행") == 10,
         "병합② — 빈 패널(정선 아리랑시장)은 그대로": p2_panels.get("정선 아리랑시장", None) == 0,
         "병합② — 토스트·칩 갱신": "정선 여행" in m2["toast"] and any("정선 여행" in c and "(10)" in c for c in m2["chips"]),
+        "고른 사진을 지우면 선택에서도 빠짐(사진 9장)": out["지우기 전"]["bar"] == "1장 선택"
+            and out["지운 뒤"]["bar"] is None and out["지운 뒤"]["picked"] == []
+            and out["지운 뒤"]["ph"] == 9,
         "다시 잠금 — 체크·병합 줄 사라짐": relock["selbox"] == 0 and relock["placeBar"] is False
             and relock["cks"] == [],
         "가족 화면 — 체크 없음·삭제 없음·줄 없음": fam["selbox"] == 0 and fam["gjck"] == 0

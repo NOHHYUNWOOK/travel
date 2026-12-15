@@ -1733,6 +1733,8 @@
     } catch (e) {
       if (btn) { btn.disabled = false; btn.textContent = '병합'; }
       toast('장소를 합치지 못했습니다: ' + e.message, { ms: 4000 });
+      /* 서버에는 일부만 바뀌었올 수 있으니 목록을 다시 읽어 화면을 사실과 맞춤니다 */
+      if (on()) { try { delete G.cache[t.id]; load(t.id); } catch (_) { } }
     }
   }
   /* ===================== ✋ 꾹 눌러 끌어 연속 선택 =====================
@@ -2045,6 +2047,8 @@
         await idbDel(p.id);
       }
       G.cache[t.id] = photos.filter(x => x.id !== id);
+      /* 고른 사진을 지웠으면 선택에서도 뺍니다(고른 장수·장소 변경이 어긋나지 않게) */
+      if (G.sel.ids[id]) { delete G.sel.ids[id]; paintSel(); }
       if (G.viewer) { if (G.cache[t.id].length === 0) closeViewer(); else { G.viewer.idx = Math.min(G.viewer.idx, G.cache[t.id].length - 1); drawViewer(); } }
       repaint();
       toast('삭제했습니다');
