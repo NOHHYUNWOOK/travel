@@ -36,7 +36,7 @@ function moveByOf(it) {
 function moveById(it) { const v = moveByOf(it); return v ? (MOVEBY.find(m => m.v === v) || null) : null; }
 function moveByIcon(it) { const m = moveById(it); return m ? m.ic : ''; }
 function moveByLabel(it) { const m = moveById(it); return m ? m.nm : ''; }
-const BUILD = '2026-12-14';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
+const BUILD = '2026-12-15';   /* 빌드 표시 — 새로고침이 안 되었는지 ⚙️ 설정에서 확인 */
 
 function parseDate(s) { const p = String(s || '').split('-').map(Number); return new Date(p[0], (p[1] || 1) - 1, p[2] || 1); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -98,6 +98,8 @@ const DATA_FILE = 'trips.json';
 
 const ST = { v: 1, years: [], trips: [], kinds: ['이동', '식사', '일정'], parks: ['도보', '매장앞'], updatedAt: 0, r2: null, shares: {}, family: null };
 const UI = { view: 'home', year: null, tripId: null, tab: 'schedule', settled: false, mobile: false, itemModal: null,
+  /* 탭 이동 기록 — 폰 뒤로가기가 직전에 보던 탭으로 돌아가게 (trip:open·trip:back 에서 비웁니다) */
+  tabHist: [],
   /* 💰 정산 탭 체크 선택 — 여행별로 항목 id 를 담아 두고, 다시 그려도 그대로 유지합니다 */
   settleSel: { trip: '', ids: {} } };
 /* 🔒 편집 잠금 — 상단 탭 줄 맨 오른쪽(💰 정산 옆)의 자물쇠 하나로 모든 탭의 편집 모드를 함께 켜고 끕니다(기본은 잠금).
@@ -106,7 +108,7 @@ const UI = { view: 'home', year: null, tripId: null, tab: 'schedule', settled: f
    📷 갤러리도 같은 자물쇠를 따릅니다 — 잠금 상태에서는 사진 보기·올리기·공유·댓글만 되고,
    장소 이름 수정(✏️)·장소 삭제(🗑)·사진별 삭제(×) 버튼은 화면에 그리지 않습니다. */
 const LOCK = { on: false };
-const TABNAME = { schedule: '일정', memo: '메모', park: '주차', packing: '준비물', settle: '정산' };
+const TABNAME = { schedule: '일정', memo: '메모', park: '주차', packing: '준비물', gallery: '갤러리', settle: '정산' };
 function lockOpen(tab) {
   if (shareMode()) return false;
   const k = tab || UI.tab;
@@ -693,9 +695,89 @@ function toast(msg, opt) {
   setTimeout(close, (opt && opt.ms) || 3200);
   return el;
 }
-function openLayer(html) { const L = $('#layer'); L.innerHTML = html; document.body.style.overflow = 'hidden'; document.body.classList.add('has-modal'); }
+function openLayer(html) { const L = $('#layer'); L.innerHTML = html; document.body.style.overflow = 'hidden'; document.body.classList.add('has-modal'); histSyncSoon(); }
 function closeLayer() { /* 모달은 자기 것만 닫는다 */ }
-function closeModal() { $('#layer').innerHTML = ''; document.body.style.overflow = ''; document.body.classList.remove('has-modal'); }
+function closeModal() { $('#layer').innerHTML = ''; document.body.style.overflow = ''; document.body.classList.remove('has-modal'); histSyncSoon(); }
+
+/* ---------------- 📱 폰 뒤로가기 — history 한 칸씩 되돌리기 ----------------
+   안드로이드 폰의 뒤로가기 버튼·제스처는 history 를 한 칸 되돌립니다. 예전에는 앱 안에서 쌓는 history 가
+   없어서, 사진 뷰어나 모달을 보다가 뒤로가기를 누르면 앱이 그대로 종료됐습니다.
+   그래서 앱이 여는 레이어마다 history 항목을 하나씩 쌓아 두고, popstate 가 오면 그 항목에 맞는 화면을 닫습니다.
+     · 사진 뷰어 · 댓글/장소 시트 · 등록자·일정·설정·가계부 가져오기 같은 모달 → 그것만 닫기
+     · ☑ 갤러리 다중선택 → 선택 모드 닫기
+     · 다른 탭(갤러리·주차·준비물·정산) → 이전 탭(없으면 📅 일정)으로
+     · 📅 일정 탭에 아무것도 없으면 → 앱 나가기(더 쌓을 항목이 없어 브라우저 기본 동작)
+   ✕·바깥 닫기로 직접 닫을 때는 쌓아 둔 항목을 history.back() 으로 조용히 걷어, 뒤로가기가 두 번 먹지 않게 맞춥니다. */
+const HIST = { n: 0, internal: 0, popping: false, timer: 0 };
+/* 지금 화면 위에 떠 있는 레이어 수 — 뷰어 1, 그 위 시트 2, 그 밖의 모달 1 */
+function layerDepth() {
+  const L = $('#layer');
+  if (!L || !L.firstElementChild) return 0;
+  if (L.querySelector('.viewer')) return L.querySelector('.viewer .csheet') ? 2 : 1;
+  return 1;
+}
+function selOpen() { try { return !!(window.TravelGallery && window.TravelGallery.selOn && window.TravelGallery.selOn()); } catch (e) { return false; } }
+function wantBackEntry() {
+  /* 한 단계씩 닫을 수 있는 만큼 쌓습니다 — 다른 탭(1) + 레이어(뷰어 1 · 그 위 시트 2) + 다중선택(1) */
+  let n = 0;
+  if (UI.view === 'trip' && currentTrip() && UI.tab !== 'schedule') n += 1;
+  n += layerDepth();
+  if (selOpen()) n += 1;
+  return n;
+}
+function histSyncSoon() { if (HIST.timer) return; HIST.timer = setTimeout(histSync, 40); }
+function histSync() {
+  HIST.timer = 0;
+  if (HIST.popping) return;              /* 되돌리는 중 — popstate 가 오면 그때 다시 맞춥니다 */
+  const want = wantBackEntry();
+  if (want > HIST.n) {
+    let add = Math.min(want - HIST.n, 3);
+    while (add-- > 0) {
+      HIST.n++;
+      try { history.pushState({ travelBack: HIST.n }, ''); } catch (e) { HIST.n--; break; }
+    }
+  } else if (want < HIST.n) {
+    /* 한 번에 하나씩 — go(-n) 은 popstate 를 한 번만 주기 때문에 하나씩 걷어냅니다 */
+    HIST.popping = true; HIST.internal++; HIST.n--;
+    try { history.back(); } catch (e) { HIST.popping = false; HIST.internal--; HIST.n++; }
+  }
+}
+/* 다른 탭에서 뒤로가기 — 직전에 보던 탭으로 (없으면 📅 일정) */
+function backToPrevTab() {
+  const hist = (UI.tabHist || []).slice();
+  let target = 'schedule';
+  while (hist.length) {
+    const k = hist.pop();
+    if (k && k !== UI.tab && TABNAME[k] && !(shareMode() && k === 'settle')) { target = k; break; }
+  }
+  UI.tabHist = [];
+  UI.tab = target;
+  renderTripView();
+  try { window.scrollTo(0, 0); } catch (e) { }
+}
+/* 뒤로가기 한 번에 닫을 것 — 레이어 → 다중선택 → 탭 순서 */
+function histBack() {
+  if (layerDepth() > 0) {
+    try { if (window.TravelGallery && window.TravelGallery.backClose && window.TravelGallery.backClose()) { histSyncSoon(); return; } } catch (e) { }
+    closeModal(); UI.itemModal = null; UI.memoItem = null;
+    histSyncSoon();
+    return;
+  }
+  if (selOpen()) { try { window.TravelGallery.selEnd(); } catch (e) { } histSyncSoon(); return; }
+  if (UI.view === 'trip' && currentTrip() && UI.tab !== 'schedule') { backToPrevTab(); histSyncSoon(); return; }
+  histSyncSoon();
+}
+window.addEventListener('popstate', () => {
+  HIST.popping = false;
+  if (HIST.internal > 0) {              /* ✕ 로 닫은 레이어의 항목을 걷어낸 것 — 아무것도 닫지 않습니다 */
+    HIST.internal--;
+    if (HIST.n < 0) HIST.n = 0;
+  } else if (HIST.n > 0) {              /* 사용자가 누른 뒤로가기 — 쌓아 둔 항목 하나를 씀 */
+    HIST.n--;
+    histBack();
+  }
+  histSyncSoon();
+});
 
 /* ---------------- sync (GitHub) ---------------- */
 function b64encode(str) {
@@ -1497,6 +1579,8 @@ function renderTripView() {
     /* 정산 화면 — 상단 고정 바로가기는 탭 줄 높이를 재서 붙이고, 체크 선택 표시를 그 위에 다시 칩니다 */
     else { syncTabbarH(); paintSettleSel(); }
   }
+  /* 화면이 바뀌면 폰 뒤로가기용 history 항목 수도 맞춥니다 */
+  histSyncSoon();
 }
 
 function grid(t, variant) { return UI.mobile ? mobileSchedule(t, variant) : tableHtml(t, variant); }
@@ -2843,8 +2927,13 @@ function act(name, el, e) {
     }
     /* --- 👨‍👩‍👧‍👦 가족 화면 --- */
     case 'fam:year': UI.year = Number(el.dataset.y); renderYearbar(); renderFamilyHome(); break;
-    case 'fam:trip': { UI.view = 'trip'; UI.tripId = el.dataset.id; UI.tab = 'schedule'; renderAll(); famRefreshIfStale(); break; }
-    case 'fam:home': UI.view = 'home'; UI.tripId = null; renderAll(); break;
+    case 'fam:trip': {
+      UI.view = 'trip'; UI.tripId = el.dataset.id; UI.tab = 'schedule'; UI.tabHist = []; renderAll(); famRefreshIfStale(); break;
+    }
+    case 'fam:home':
+      UI.view = 'home'; UI.tripId = null; UI.tabHist = [];
+      try { if (window.TravelGallery && window.TravelGallery.selQuit) window.TravelGallery.selQuit(); } catch (e) { }
+      renderAll(); break;
     case 'fam:reload': {
       const b = document.querySelector('[data-act="fam:reload"]');
       if (b) b.classList.add('spin');
@@ -3041,18 +3130,27 @@ function act(name, el, e) {
     }
     case 'trip:open': {
       resetLocks();   /* 여행을 열면 모든 탭이 잠금(보기) 상태에서 시작합니다 */
-      UI.view = 'trip'; UI.tripId = el.dataset.id; UI.tab = 'schedule'; renderAll();
+      UI.view = 'trip'; UI.tripId = el.dataset.id; UI.tab = 'schedule'; UI.tabHist = []; renderAll();
       const op = currentTrip();
       if (op) syncSharePack(op).then(ch => { if (ch) { rerenderTrip(); toast('가족이 고친 준비물을 가져왔습니다'); } });
       break;
     }
-    case 'trip:back': resetLocks(); UI.view = 'home'; UI.tripId = null; renderAll(); break;
+    case 'trip:back':
+      resetLocks(); UI.view = 'home'; UI.tripId = null; UI.tabHist = [];
+      try { if (window.TravelGallery && window.TravelGallery.selQuit) window.TravelGallery.selQuit(); } catch (e) { }
+      renderAll(); break;
     /* --- tabs --- */
     case 'tab:set': {
       const changed = UI.tab !== el.dataset.tab;
+      const prevTab = UI.tab;
       UI.tab = el.dataset.tab;
-      /* 갤러리에 들어올 때는 장소 패널을 모두 접힌 상태로 — 같은 탭을 다시 눌러도 그대로 둠 */
+      /* 갤러리에 들어올 때는 장소 패널/선택을 접힌 기본으로 — 같은 탭을 다시 눌러도 그대로 둠.
+         다른 탭으로 옴 때는 ☑ 선택을 정리하고, 뒤로가기가 돌아갈 수 있게 탭 이동을 기록합니다. */
       if (changed && UI.tab === 'gallery' && window.TravelGallery) window.TravelGallery.resetPanels();
+      if (changed && window.TravelGallery && window.TravelGallery.selQuit) { try { window.TravelGallery.selQuit(); } catch (e) { } }
+      if (changed && prevTab && prevTab !== UI.tab) {
+        UI.tabHist = (UI.tabHist || []).filter(k => k !== prevTab).concat([prevTab]).slice(-8);
+      }
       if (UI.tab === 'settle') bioAutoOnce = false;   /* 정산 탭에 들어올 때마다 지문 자동 시도 1회 */
       renderTripView();
       /* 💰 정산 탭을 누른 바로 그 클릭 제스처 안에서(await·setTimeout 없이) 지문 창을 띄웁니다 */
@@ -3685,6 +3783,12 @@ function boot() {
   window.addEventListener('focus', () => { if (!document.hidden) autoSyncTick(); });
   setInterval(autoSyncTick, 60000);
   initInstall();
+  /* 📱 폰 뒤로가기 — #layer(뷰어·시트·모달)가 바뀔 때마다 history 항목 수를 맞춥니다 */
+  try {
+    const L = $('#layer');
+    if (L && window.MutationObserver) new MutationObserver(() => histSyncSoon()).observe(L, { childList: true, subtree: true });
+  } catch (e) { }
+  histSyncSoon();
   const famLink = parseFamilyLink();
   bioLoad();
   loadLocal();
@@ -3716,4 +3820,5 @@ document.addEventListener('DOMContentLoaded', boot);
 if (document.readyState !== 'loading') boot();
 
 /* 디버그용 (검증 스크립트에서 상태 확인) */
-window.__travel = { ST: ST, UI: UI, LOCK: LOCK, lockOpen: lockOpen, tabLocked: tabLocked, SYNC: SYNC, LEDGER: LEDGER, ledgerBase: ledgerBase, ledgerLoad: ledgerLoad, ledgerAdd: ledgerAdd, GAL: GAL, SHARE: SHARE, FAM: FAM, INSTALL: INSTALL, shareMode: shareMode, familyMode: familyMode, shareSnapshot: shareSnapshot, shareLinkOf: shareLinkOf, familySnapshot: familySnapshot, familyLinkOf: familyLinkOf, moneyVal: moneyVal, renderAll: renderAll, rerender: rerenderTrip, refTable: refTable, groupsOf: groupsOf, packNames: packNames, familyLoad: familyLoad };
+window.__travel = { ST: ST, UI: UI, LOCK: LOCK, lockOpen: lockOpen, tabLocked: tabLocked, SYNC: SYNC, LEDGER: LEDGER, ledgerBase: ledgerBase, ledgerLoad: ledgerLoad, ledgerAdd: ledgerAdd, GAL: GAL, SHARE: SHARE, FAM: FAM, INSTALL: INSTALL, shareMode: shareMode, familyMode: familyMode, shareSnapshot: shareSnapshot, shareLinkOf: shareLinkOf, familySnapshot: familySnapshot, familyLinkOf: familyLinkOf, moneyVal: moneyVal, renderAll: renderAll, rerender: rerenderTrip, refTable: refTable, groupsOf: groupsOf, packNames: packNames, familyLoad: familyLoad,
+  /* 📱 뒤로가기 — 테스트·검증용 */ HIST: HIST, histSync: histSync, histSyncSoon: histSyncSoon, histDepth: function () { return HIST.n; }, wantBack: wantBackEntry, histBack: histBack };

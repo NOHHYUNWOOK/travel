@@ -498,7 +498,11 @@ def run_ui(pw, browser, out):
         color: getComputedStyle(b.querySelector('i')).backgroundColor,
         me: b.classList.contains('me'), on: b.classList.contains('on') }));
       const r = bar.getBoundingClientRect();
+      const tb = document.getElementById('tabbar');
       return { chips, height: Math.round(r.height),
+               position: getComputedStyle(bar).position,
+               top: Math.round(r.top), bottom: Math.round(r.bottom),
+               tabBottom: tb ? Math.round(tb.getBoundingClientRect().bottom) : null,
                scrollW: bar.scrollWidth, clientW: bar.clientWidth,
                docOverflow: document.documentElement.scrollWidth - window.innerWidth,
                whome: bar.querySelector('.whome').className,
@@ -647,16 +651,17 @@ def ui_checks(out):
     c["칩 숫자 — 전체 기준(3·2·1·0)"] = [x["n"] for x in bar["chips"]] == ["3", "2", "1", "0"]
     c["4명 칩 색이 서로 다름"] = len({x["color"] for x in bar["chips"]}) == 4
     c["등록자 바 한 줄(높이 40px 이하)"] = bar["height"] <= 40
+    # 스크롤 전에는 탭 줄 아래·툴바 아래에 있고(sticky 는 스크롤할 때 붙음), 탭 줄을 가리지 않습니다
+    c["등록자 바 — 상단 고정(sticky) · 탭 줄 아래"] = bar["position"] == "sticky" \
+        and bar["top"] >= bar["tabBottom"] - 1
     c["390px 가로 넘침 없음"] = bar["docOverflow"] <= 0
     c["내 이름 없으면 👤 need"] = "need" in bar["whome"]
     badges = {x["id"]: x for x in out["썸네일 배지"]}
-    c["썸네일 등록자 배지 — 있는 사진만"] = badges["t1/p1.png"]["badge"] == "아빠" and badges["t1/p3.png"]["badge"] == "엄마" \
-        and badges["t1/p4.png"]["badge"] == "선우" and badges["t1/p5.png"]["badge"] == "" and badges["t1/p8.png"]["badge"] == ""
-    c["썸네일 배지 — 좌상단(동영상·댓글·삭제와 안 겹침)"] = all(
-        b["top"] is not None and b["top"] < 12 and b["left"] < 12
-        for k, b in badges.items() if b["badge"])
+    # 2026-12-15 노현욱 님 요청 — 목록 썸네일에서는 등록자 배지를 없애고(사진만 깔끔하게) 뷰어에만 남깁니다
+    c["썸네일 등록자 배지 없음(사진만)"] = all(b["badge"] == "" for b in badges.values()) and len(badges) == 8
+    c["썸네일 배지 자리(.ubdg) 자체가 없음"] = all(b["top"] is None and b["left"] is None for b in badges.values())
     f = out["필터 아빠"]
-    c["아빠 칩 → 아빠 사진만"] = f["grid"] == 3 and all(badges[i]["badge"] == "아빠" for i in f["ids"])
+    c["아빠 칩 → 아빠 사진만"] = f["grid"] == 3 and set(f["ids"]) == {"t1/p1.png", "t1/p2.png", "t1/p6.png"}
     c["필터 중에도 칩 숫자는 전체 기준"] = f["counts"] == ["3", "2", "1", "0"] and f["on"] == "아빠"
     c["필터 표시 문구(전체 N장)"] = "전체 8장" in (f["status"] or "")
     c["같은 칩 다시 → 전체"] = out["필터 해제"]["grid"] == 8 and out["필터 해제"]["on"] == 0
@@ -667,7 +672,7 @@ def ui_checks(out):
     c["등록자 없는 사진 — 뷰어에 ＋ 등록자"] = n["count"] == "5 / 8" and n["text"] == "＋ 등록자" and n["hidden"] is False and n["act"] == "gal:whoedit"
     c["등록자 시트 — 4명 칩·현재 없음"] = out["등록자 시트"]["open"] and out["등록자 시트"]["chips"] == ["아빠", "엄마", "선우", "은우"] and out["등록자 시트"]["on"] == ""
     a2 = out["등록자 지정 뒤"]
-    c["등록자 지정 → 뷰어·배지·카운트 갱신"] = a2["who"] == "은우" and "w-two" in a2["cls"] and a2["badge"] == "은우" and a2["counts"] == ["3", "2", "1", "1"]
+    c["등록자 지정 → 뷰어·카운트 갱신(배지는 안 만듦)"] = a2["who"] == "은우" and "w-two" in a2["cls"] and a2["badge"] == "" and a2["counts"] == ["3", "2", "1", "1"]
     c["등록자 지정 — POST /meta {key, uploader}"] = any(m.get("key") == "t1/p5.png" and m.get("uploader") == "은우" for m in out["메타 호출"])
     b0 = out["알림 버튼"]
     c["🔔 알림 버튼 있음"] = bool(b0) and b0["pressed"] == "false"
@@ -705,7 +710,7 @@ def static_checks(out):
         and "'unread'" in sw and "travel-gallery-new" in sw and "TRAVEL_NEW_PHOTOS" in sw
     c["sw.js — 알림 아이콘·클릭 시 창 focus/openWindow"] = "./icons/icon-192.png" in sw and "openWindow" in sw and "focus" in sw
     c["index.html — sw.js 등록"] = "serviceWorker.register('./sw.js')" in html
-    c["index.html — ?v=20261214f"] = html.count("?v=20261214f") == 3 and "?v=20261214d" not in html
+    c["index.html — ?v=20261215a"] = html.count("?v=20261215a") == 3 and "?v=20261214f" not in html
     c["gallery.js — 알림은 배치 끝에 1번만"] = "if (n) notifyNewPhotos" in gal and gal.count("notifyNewPhotos(") >= 2
     c["gallery.js — 같은 이름 키(travel.gal.author) 공유"] = "'travel.gal.author'" in gal
     return c

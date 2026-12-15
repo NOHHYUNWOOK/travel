@@ -622,7 +622,9 @@ def placebar_state(page):
     """📍 장소 버튼 줄과 패널 접기 상태 — 접힌 패널의 사진은 화면에서 보이지 않아야 합니다."""
     return page.evaluate("""() => {
       const bar = document.getElementById('galJumpBar'), tb = document.getElementById('tabbar');
+      const wb = document.getElementById('galWhoBar');
       const br = bar ? bar.getBoundingClientRect() : null, tr = tb ? tb.getBoundingClientRect() : null;
+      const wr = wb ? wb.getBoundingClientRect() : null;
       const panels = Array.from(document.querySelectorAll('#view .galpanel')).map(s => {
         const body = s.querySelector('.gbody'), head = s.querySelector('.ghead');
         const vis = body ? Array.from(body.querySelectorAll('.ph')).filter(ph => ph.getClientRects().length > 0).length : 0;
@@ -636,6 +638,9 @@ def placebar_state(page):
       return {
         shown: !!bar, scrollY: Math.round(window.scrollY), vh: window.innerHeight,
         tab: tr ? {top: Math.round(tr.top), bottom: Math.round(tr.bottom), h: Math.round(tr.height)} : null,
+        /* 📷 등록자 바도 상단 고정 — 장소 버튼 줄은 그 아래에 붙습니다(있을 때만) */
+        who: wr ? {top: Math.round(wr.top), bottom: Math.round(wr.bottom), h: Math.round(wr.height),
+                   position: getComputedStyle(wb).position, zIndex: getComputedStyle(wb).zIndex} : null,
         bar: br ? {top: Math.round(br.top), bottom: Math.round(br.bottom), h: Math.round(br.height),
                    position: getComputedStyle(bar).position, zIndex: getComputedStyle(bar).zIndex,
                    bg: getComputedStyle(bar).backgroundColor,
@@ -1823,11 +1828,19 @@ def panel_checks(out):
     def all_open(state):
         return state["openPanels"] == ALL and state["visibleThumbs"] == 10 and state["on"] == ["전체"]
 
+    def above(state):
+        """장소 버튼 줄 바로 위에 붙는 줄의 아래 좌표 — 등록자 바가 있으면 그 아래, 없으면 탭 줄 아래"""
+        w = state.get("who")
+        return w["bottom"] if w else state["tab"]["bottom"]
+
     def stuck(state):
-        """스크롤해도 탭 줄 바로 아래에 붙어 있고(z-index·불투명 배경), 탭 줄을 가리지 않음"""
+        """스크롤해도 (탭 줄 → 📷 등록자 바 →) 장소 버튼 줄 순서로 겹치지 않고 붙어 있음"""
         b, t = state["bar"], state["tab"]
-        return (state["scrollY"] > 0 and b is not None and t is not None
-                and b["position"] == "sticky" and abs(b["top"] - t["bottom"]) <= 2
+        if not (state["scrollY"] > 0 and b is not None and t is not None):
+            return False
+        w = state.get("who")
+        who_ok = (w is None) or (w["position"] == "sticky" and abs(w["top"] - t["bottom"]) <= 2)
+        return (b["position"] == "sticky" and abs(b["top"] - above(state)) <= 2 and who_ok
                 and b["zIndex"] == "23" and b["bg"] == "rgb(247, 251, 255)")
 
     return {
@@ -1838,7 +1851,7 @@ def panel_checks(out):
         "장소 버튼 줄 — 한 줄 가로 스크롤 · 탭 줄 아래 (안 가림)": first["bar"]["overflowX"] == "auto"
             and first["bar"]["whiteSpace"] == "nowrap" and first["bar"]["h"] <= 56
             and first["bar"]["scrollW"] > first["bar"]["clientW"]
-            and first["bar"]["top"] >= first["tab"]["bottom"] and first["scrollY"] == 0,
+            and first["bar"]["top"] >= above(first) and first["scrollY"] == 0,
         "장소 버튼 줄 — position: sticky · z-index 23 · 불투명 배경": first["bar"]["position"] == "sticky"
             and first["bar"]["zIndex"] == "23" and first["bar"]["bg"] == "rgb(247, 251, 255)",
         "갤러리 처음엔 모든 장소 패널이 접힌 상태(▸) · 전체 버튼 off": all_closed(first),
@@ -1864,12 +1877,13 @@ def panel_checks(out):
             and open_of(admin["state"], "하이원 리조트")["closed"]
             and open_of(admin["state"], "기타 일정")["caret"] == "▾" and not open_of(admin["state"], "기타 일정")["closed"],
         "접힌 패널 제목 줄을 다시 누르면 펼쳐짐": len(refold["openPanels"]) == 4 and refold["visibleThumbs"] == 10,
-        "아래로 스크롤해도 장소 버튼 줄은 탭 줄 바로 아래에 상단 고정": stuck(scrolled)
-            and scrolled["bar"]["bottom"] <= scrolled["tab"]["bottom"] + scrolled["bar"]["h"] + 1,
+        "아래로 스크롤해도 장소 버튼 줄은 (등록자 바 아래) 상단 고정": stuck(scrolled)
+            and scrolled["bar"]["bottom"] <= scrolled["tab"]["bottom"] + scrolled["bar"]["h"]
+                + ((scrolled["who"] or {}).get("h") or 0) + 1,
         "장소 버튼 줄 가로 스크롤(맨 끝까지 밀림)": hscroll["bar"]["scrollLeft"] > 0
             and hscroll["bar"]["scrollW"] > hscroll["bar"]["clientW"],
         "붙은 채로도 장소 버튼이 동작 — 누른 장소만 펼침": only_open(stucksel, "위치 미분류")
-            and abs(stucksel["bar"]["top"] - stucksel["tab"]["bottom"]) <= 2,
+            and abs(stucksel["bar"]["top"] - above(stucksel)) <= 2,
         "다른 탭을 갔다 다시 들어오면 모두 접힌 기본 상태": all_closed(reentry),
         "이어지는 단계를 위한 전체 펼침": all_open(after),
         "가족 공유(?family=) — 기본 모두 접힘 · sticky": all_closed(fam) and fam["bar"]["position"] == "sticky",
