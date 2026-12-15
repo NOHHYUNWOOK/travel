@@ -915,6 +915,8 @@ textarea.txt{ resize:vertical; min-height:64px; line-height:1.5; }
 
 /* toast */
 body.has-modal #toasts{ bottom:calc(104px + var(--safe-b)); }
+/* ☑ 선택 줄이 화면 아래에 떠 있을 때는 토스트를 그 위로 올려 버튼을 가리지 않게 */
+body.galsel #toasts{ bottom:calc(80px + var(--safe-b)); }
 #toasts{ position:fixed; left:50%; transform:translateX(-50%); bottom:calc(18px + var(--safe-b)); z-index:200; display:flex; flex-direction:column; gap:8px; align-items:center; pointer-events:none; width:calc(100% - 24px); max-width:440px; }
 .toast{
   background:rgba(15,23,42,.93); color:#fff; padding:10px 14px; border-radius:12px; font-size:13.5px; font-weight:600;

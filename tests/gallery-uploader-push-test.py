@@ -710,7 +710,7 @@ def static_checks(out):
         and "'unread'" in sw and "travel-gallery-new" in sw and "TRAVEL_NEW_PHOTOS" in sw
     c["sw.js — 알림 아이콘·클릭 시 창 focus/openWindow"] = "./icons/icon-192.png" in sw and "openWindow" in sw and "focus" in sw
     c["index.html — sw.js 등록"] = "serviceWorker.register('./sw.js')" in html
-    c["index.html — ?v=20261215b"] = html.count("?v=20261215b") == 3 and "?v=20261214f" not in html
+    c["index.html — ?v=20261215c"] = html.count("?v=20261215c") == 3 and "?v=20261214f" not in html
     c["gallery.js — 알림은 배치 끝에 1번만"] = "if (n) notifyNewPhotos" in gal and gal.count("notifyNewPhotos(") >= 2
     c["gallery.js — 같은 이름 키(travel.gal.author) 공유"] = "'travel.gal.author'" in gal
     return c
