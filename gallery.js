@@ -1527,6 +1527,9 @@
     paintBarSpace();
     const st = document.getElementById('galStatus');
     if (st) st.textContent = n ? (n + '장 선택') : statusText();
+    /* 고르는 동안에는 상태 글자가 밀리지 않게 ⚙️ R2 설정 버튼을 잠시 감춥니다 */
+    const sb = document.querySelector('.toolbar [data-act="settings:open"]');
+    if (sb) sb.style.display = n ? 'none' : '';
     Array.prototype.forEach.call(document.querySelectorAll('#view .ph'), ph => {
       const on = !!G.sel.ids[ph.dataset.id];
       ph.classList.toggle('sel', on);
